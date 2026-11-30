@@ -44,14 +44,14 @@
     stripComponents: 1
     checksum:
         sha256: "20665e469e720e674964a66854d5534b9af78cdfd438512746ecd1ade8e819ce"
-# zsh-users/zsh-completions @ 2026-10-16 (nearest tag: 0.36.0)
+# zsh-users/zsh-completions @ 2026-11-30 (nearest tag: 0.36.0)
 ".local/zsh-plugins/zsh-completions":
     type: "archive"
-    url: "https://github.com/zsh-users/zsh-completions/archive/989b23277ab33e8d5e82df6aed936e846db9d8b8.tar.gz"
+    url: "https://github.com/zsh-users/zsh-completions/archive/80894dac232285a66df20c75ad21310640ffcb7d.tar.gz"
     exact: true
     stripComponents: 1
     checksum:
-        sha256: "5930d81617f5cca0937383dd354c7c78efda44375c9a8808a238c8671be11c77"
+        sha256: "9a74f3744bbde89db7e633025e4915ed68c93654404e7a0f22a3de151a4fb824"
 # zsh-users/zsh-history-substring-search @ 2026-09-18 (nearest tag: v1.1.0)
 ".local/zsh-plugins/zsh-history-substring-search":
     type: "archive"
