@@ -56,3 +56,9 @@ terminal/
 {{- if or (ne .chezmoi.os "darwin") (get . "work") }}
 .config/git/allowed_signers
 {{- end }}
+
+# Work-machine marker read by homebrew/path.zsh to select the Workbrew wrapper.
+# Applied only where `work` is true.
+{{- if not (get . "work") }}
+.config/dotfiles/work
+{{- end }}

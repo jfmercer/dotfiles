@@ -185,6 +185,44 @@ write_config() {
     done
 }
 
+# ------------------------------------------------------------- Workbrew
+
+# Work machines run Workbrew, which aborts any brew not invoked through
+# /opt/workbrew/bin/brew. homebrew/path.zsh is sourced in place and cannot read
+# `work`, so it keys on a marker chezmoi applies only on work machines. Leaking
+# either half onto a personal machine is harmless today (no wrapper there), which
+# is exactly why nothing else would notice it.
+
+@test "the work marker is applied on work machines only" {
+    [ -f "$REPO_ROOT/dot_config/dotfiles/empty_work" ]
+    grep -qF 'dotfiles/work' "$REPO_ROOT/homebrew/path.zsh"
+    for work in true false; do
+        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' "work: $work"
+        ignore=$(render_with "$BATS_TEST_TMPDIR/c.yaml" "$REPO_ROOT/.chezmoiignore")
+        if grep -qx '\.config/dotfiles/work' <<<"$ignore"; then ignored=1; else ignored=0; fi
+        if [ "$work" = true ] && [ "$ignored" = 1 ]; then
+            echo "work machine does not get the marker" >&2; return 1
+        fi
+        if [ "$work" = false ] && [ "$ignored" = 0 ]; then
+            echo "personal machine gets the work marker" >&2; return 1
+        fi
+    done
+}
+
+@test "the apply script prefers the Workbrew wrapper on work machines only" {
+    [ "$(uname)" = Darwin ] || skip "homebrew template renders empty off macOS"
+    for work in true false; do
+        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' 'install_mac_apps: true' "work: $work"
+        loop=$(render_with "$BATS_TEST_TMPDIR/c.yaml" "$REPO_ROOT/.chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl" \
+            | grep '^for brew_bin in ')
+        case "$work:$loop" in
+            "true:for brew_bin in /opt/workbrew/bin/brew /opt/homebrew/bin/brew "*) ;;
+            "false:for brew_bin in /opt/homebrew/bin/brew "*) ;;
+            *) printf 'work=%s rendered: %s\n' "$work" "$loop" >&2; return 1 ;;
+        esac
+    done
+}
+
 # ------------------------------------------------------- homebrew template
 
 HOMEBREW_TMPL=".chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl"

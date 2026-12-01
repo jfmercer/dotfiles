@@ -12,7 +12,18 @@
 # That only bit shells whose parent had no Homebrew on PATH -- which is exactly
 # the herdr panes, since Ghostty is a GUI launch (see bin/ghostty-session) and
 # the herdr server hands its own environment to every pane it spawns.
-if [[ -x /opt/homebrew/bin/brew ]]; then
+#
+# Work machines run Workbrew, which refuses any brew not invoked through its
+# wrapper ("conflicting Homebrew wrapper configuration"). So there the wrapper's
+# shellenv is used, and /opt/workbrew/bin is pinned ahead of /opt/homebrew/bin
+# explicitly rather than trusting path_helper to order them. Gated on the marker
+# chezmoi applies only when `work` is true (dot_config/dotfiles/empty_work, see
+# .chezmoiignore), AND on the wrapper existing, so personal machines never take
+# this branch and a work machine without Workbrew falls back to plain Homebrew.
+if [[ -e ${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/work && -x /opt/workbrew/bin/brew ]]; then
+  cached-eval workbrew-shellenv /opt/workbrew/bin/brew shellenv
+  path=(/opt/workbrew/bin ${path:#/opt/workbrew/bin})
+elif [[ -x /opt/homebrew/bin/brew ]]; then
   cached-eval brew-shellenv /opt/homebrew/bin/brew shellenv
 fi
 
