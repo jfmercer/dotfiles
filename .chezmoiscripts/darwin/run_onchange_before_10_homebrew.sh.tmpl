@@ -7,7 +7,10 @@ set -eufo pipefail
 # by homebrew/path.zsh. On Apple Silicon /opt/homebrew/bin is not on the
 # default PATH, so without this `brew bundle` below dies with "command not
 # found" and takes the whole apply with it.
-for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+#
+# Work machines run Workbrew, which rejects /opt/homebrew/bin/brew invoked
+# directly; its wrapper must come first (mirrors homebrew/path.zsh).
+for brew_bin in {{ if get . "work" }}/opt/workbrew/bin/brew {{ end }}/opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [ -x "$brew_bin" ]; then
         eval "$("$brew_bin" shellenv)"
         break

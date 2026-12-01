@@ -189,6 +189,49 @@ write_config() {
 
 HOMEBREW_TMPL=".chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl"
 
+# ------------------------------------------------------------- Workbrew
+
+# Work machines run Workbrew, which aborts any brew not invoked through
+# /opt/workbrew/bin/brew. homebrew/path.zsh is sourced in place and cannot read
+# `work`, so it keys on a marker chezmoi applies only on work machines. Leaking
+# either half onto a personal machine is harmless today (no wrapper there), which
+# is exactly why nothing else would notice it.
+
+@test "the work marker is applied on work machines only" {
+    [ -f "$REPO_ROOT/dot_config/dotfiles/empty_work" ]
+    grep -qF 'dotfiles/work' "$REPO_ROOT/homebrew/path.zsh"
+    for work in true false; do
+        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' "work: $work"
+        ignore=$(render_with "$BATS_TEST_TMPDIR/c.yaml" "$REPO_ROOT/.chezmoiignore")
+        if grep -qx '\.config/dotfiles/work' <<<"$ignore"; then ignored=1; else ignored=0; fi
+        if [ "$work" = true ] && [ "$ignored" = 1 ]; then
+            echo "work machine does not get the marker" >&2; return 1
+        fi
+        if [ "$work" = false ] && [ "$ignored" = 0 ]; then
+            echo "personal machine gets the work marker" >&2; return 1
+        fi
+    done
+}
+
+@test "the apply script prefers the Workbrew wrapper on work machines only" {
+    # The whole template renders empty off macOS, so render just the loop line
+    # from source -- that way this runs on the Linux half of the matrix too.
+    # Only the rendered text is checked; nothing needs Workbrew installed.
+    local src
+    src=$(grep '^for brew_bin in ' "$REPO_ROOT/$HOMEBREW_TMPL")
+    [ -n "$src" ] || { echo "no brew_bin loop in $HOMEBREW_TMPL" >&2; return 1; }
+    for work in true false; do
+        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' "work: $work"
+        loop=$(printf '%s\n' "$src" >"$BATS_TEST_TMPDIR/loop.tmpl"
+            render_with "$BATS_TEST_TMPDIR/c.yaml" "$BATS_TEST_TMPDIR/loop.tmpl")
+        case "$work:$loop" in
+            "true:for brew_bin in /opt/workbrew/bin/brew /opt/homebrew/bin/brew "*) ;;
+            "false:for brew_bin in /opt/homebrew/bin/brew "*) ;;
+            *) printf 'work=%s rendered: %s\n' "$work" "$loop" >&2; return 1 ;;
+        esac
+    done
+}
+
 # Extract the quoted entries of a `{{ $name := list ... }}` block from the
 # template source. Parsed from source rather than from rendered output so this
 # runs on the Linux half of the matrix too, where the template renders empty.
