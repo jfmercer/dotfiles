@@ -185,6 +185,10 @@ write_config() {
     done
 }
 
+# ------------------------------------------------------- homebrew template
+
+HOMEBREW_TMPL=".chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl"
+
 # ------------------------------------------------------------- Workbrew
 
 # Work machines run Workbrew, which aborts any brew not invoked through
@@ -210,11 +214,16 @@ write_config() {
 }
 
 @test "the apply script prefers the Workbrew wrapper on work machines only" {
-    [ "$(uname)" = Darwin ] || skip "homebrew template renders empty off macOS"
+    # The whole template renders empty off macOS, so render just the loop line
+    # from source -- that way this runs on the Linux half of the matrix too.
+    # Only the rendered text is checked; nothing needs Workbrew installed.
+    local src
+    src=$(grep '^for brew_bin in ' "$REPO_ROOT/$HOMEBREW_TMPL")
+    [ -n "$src" ] || { echo "no brew_bin loop in $HOMEBREW_TMPL" >&2; return 1; }
     for work in true false; do
-        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' 'install_mac_apps: true' "work: $work"
-        loop=$(render_with "$BATS_TEST_TMPDIR/c.yaml" "$REPO_ROOT/.chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl" \
-            | grep '^for brew_bin in ')
+        write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"' "work: $work"
+        loop=$(printf '%s\n' "$src" >"$BATS_TEST_TMPDIR/loop.tmpl"
+            render_with "$BATS_TEST_TMPDIR/c.yaml" "$BATS_TEST_TMPDIR/loop.tmpl")
         case "$work:$loop" in
             "true:for brew_bin in /opt/workbrew/bin/brew /opt/homebrew/bin/brew "*) ;;
             "false:for brew_bin in /opt/homebrew/bin/brew "*) ;;
@@ -222,10 +231,6 @@ write_config() {
         esac
     done
 }
-
-# ------------------------------------------------------- homebrew template
-
-HOMEBREW_TMPL=".chezmoiscripts/darwin/run_onchange_before_10_homebrew.sh.tmpl"
 
 # Extract the quoted entries of a `{{ $name := list ... }}` block from the
 # template source. Parsed from source rather than from rendered output so this
