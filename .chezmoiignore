@@ -1,11 +1,12 @@
 # Everything here lives in the chezmoi source directory but is deliberately NOT
-# applied to $HOME. See CLAUDE.md ("Repository layout") for why.
+# applied to $HOME. See AGENTS.md ("Repository layout") for why.
 #
 # The topical *.zsh directories are sourced in place out of $DOTFILES by
 # dot_zshrc, and bin/ is put on $PATH by system/path.zsh -- so they must exist
 # here but must not be copied into $HOME.
 
 # Docs and repo metadata
+AGENTS.md
 CLAUDE.md
 LICENSE.md
 README.md
@@ -33,7 +34,7 @@ zsh/
 bin/
 
 # Hand-applied terminal profiles (dconf dump / Terminal.app plist). Reference
-# material imported manually -- see CLAUDE.md. Not applied to $HOME.
+# material imported manually -- see AGENTS.md. Not applied to $HOME.
 terminal/
 
 # Tool-written files under a managed directory. Unlike everything above, this is
