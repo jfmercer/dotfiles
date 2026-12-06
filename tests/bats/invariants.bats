@@ -34,7 +34,7 @@ load helpers/stub.bash
 
 @test "bin, tests, scripts and the docs are in .chezmoiignore" {
     local entry
-    for entry in "bin/" "tests/" "scripts/" "install.sh" "CLAUDE.md" "terminal/"; do
+    for entry in "bin/" "tests/" "scripts/" "install.sh" "AGENTS.md" "CLAUDE.md" "terminal/"; do
         if ! grep -qx -- "$entry" "$REPO_ROOT/.chezmoiignore"; then
             echo "'$entry' is not ignored; chezmoi apply would copy it into \$HOME" >&2
             return 1
@@ -110,7 +110,7 @@ load helpers/stub.bash
 # --------------------------------------------------------- zsh cache location
 
 @test "the zsh cache directory matches in dot_zshrc and zsh/completion.zsh" {
-    # CLAUDE.md: "compinit is invoked with an explicit -d for that reason; if you
+    # AGENTS.md: "compinit is invoked with an explicit -d for that reason; if you
     # change the path, change it in both". A mismatch splits the completion cache
     # across two directories and quietly slows every shell start.
     local expected='${XDG_CACHE_HOME:-$HOME/.cache}/zsh'
@@ -256,13 +256,13 @@ load helpers/stub.bash
 @test "Ghostty's theme has a matching Terminal.app profile in terminal/" {
     # terminal/Molokai.terminal exists so Terminal.app can reproduce the palette
     # Ghostty is configured with. Change `theme` in the Ghostty config and that
-    # profile quietly stops corresponding to anything, while CLAUDE.md goes on
+    # profile quietly stops corresponding to anything, while AGENTS.md goes on
     # claiming the two match.
     #
     # Deliberately an EXISTENCE check and never an exclusivity one: terminal/ is
     # never enumerated, so profiles for themes no longer in use are invisible
     # here and cannot be flagged as dead. Those files are hand-applied reference
-    # material -- see CLAUDE.md, "do not judge these by 'is anything
+    # material -- see AGENTS.md, "do not judge these by 'is anything
     # referencing it?'". The fix for a red test here is to ADD a profile, never
     # to delete or rename an existing one.
     local cfg="$REPO_ROOT/dot_config/ghostty/config.tmpl"
@@ -333,7 +333,7 @@ load helpers/stub.bash
 }
 
 @test "every editor hook points at nvim, not vim" {
-    # nvim is the default editor (CLAUDE.md); vim is still installed and still
+    # nvim is the default editor (AGENTS.md); vim is still installed and still
     # fully configured, but nothing should default to it. Each entry below is a
     # separate place that names an editor binary, and a stale `vim` in any one of
     # them fails silently -- vim still opens, still edits the file, still exits
@@ -391,7 +391,7 @@ load helpers/stub.bash
 # ------------------------------------------------------------- shell hygiene
 
 @test "no topic file sets TERM unconditionally" {
-    # CLAUDE.md: Ghostty, tmux and herdr each set TERM correctly, and a blanket
+    # AGENTS.md: Ghostty, tmux and herdr each set TERM correctly, and a blanket
     # `export TERM=xterm-256color` used to overwrite all three.
     #
     # Anchored at column zero on purpose. zsh/exports.zsh does export TERM, but

@@ -58,7 +58,7 @@ the code where a bug is either invisible or dangerous:
   second — so the branch stays an ancestor and the fixture silently tests the
   wrong path. `rebase_merge` moves master on first, which is also what really
   happens while a PR is open.
-- **`templates.bats`** — the traps CLAUDE.md documents, several of which have
+- **`templates.bats`** — the traps AGENTS.md documents, several of which have
   already bitten: a bare `#` in `.chezmoi.yaml.tmpl` swallowing the next key, and
   `dot_gitconfig.tmpl` needing `get . "work"` rather than `.work` (a machine
   initialized before the key existed has no `work` entry, and `.work` against
@@ -98,7 +98,7 @@ the `workflows` job in CI, which is the only place a `GH_TOKEN` exists — and
 proving zizmor's *online* audits ran is the fixture's entire purpose. Wiring it
 into the local suite would mean it skips on any machine without zizmor, and CI's
 "nothing skipped" assertion would then fail for a dependency the `test` job has
-no reason to install. See CLAUDE.md for what the canary asserts and why.
+no reason to install. See AGENTS.md for what the canary asserts and why.
 
 ## How the shell tests avoid the real world
 
