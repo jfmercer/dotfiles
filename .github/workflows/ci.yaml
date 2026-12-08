@@ -56,7 +56,7 @@ jobs:
       # code. Bump: gh api repos/koalaman/shellcheck/releases/latest --jq .tag_name
       - name: Install shellcheck
         env:
-          SHELLCHECK_VERSION: v0.11.0
+          SHELLCHECK_VERSION: v0.12.0
         run: |
           case "$RUNNER_OS-$(uname -m)" in
             macOS-arm64)   plat=darwin.aarch64 ;;
@@ -117,7 +117,7 @@ jobs:
           done
           for f in bin/*; do
             [ -f "$f" ] || continue
-            head -1 "$f" | grep -q 'zsh' && files+=("$f")
+            head -n 1 "$f" | grep 'zsh' >/dev/null && files+=("$f")
           done
 
           if [ "${#files[@]}" -eq 0 ]; then
@@ -146,7 +146,7 @@ jobs:
           # rendered-template step below.
           for f in install.sh scripts/*.sh bin/* .chezmoiscripts/*.sh tests/run; do
             [ -f "$f" ] || continue
-            head -1 "$f" | grep -qE '^#!.*(/bash|/sh| bash| sh)$' && printf '%s\0' "$f"
+            head -n 1 "$f" | grep -E '^#!.*(/bash|/sh| bash| sh)$' >/dev/null && printf '%s\0' "$f"
           done > /tmp/shfiles
           echo "Linting:"; tr '\0' '\n' < /tmp/shfiles | sed 's/^/  /'
           xargs -0 --no-run-if-empty shellcheck < /tmp/shfiles
@@ -159,7 +159,7 @@ jobs:
           found=0
           for f in bin/* scripts/*; do
             [ -f "$f" ] || continue
-            head -1 "$f" | grep -q 'python3' || continue
+            head -n 1 "$f" | grep 'python3' >/dev/null || continue
             echo "  $f"
             python3 -m py_compile "$f"
             found=$((found + 1))
@@ -255,7 +255,7 @@ jobs:
       # the same version here rather than inherit whatever the image has.
       - name: Install shellcheck
         env:
-          SHELLCHECK_VERSION: v0.11.0
+          SHELLCHECK_VERSION: v0.12.0
         run: |
           url="https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 -o /tmp/shellcheck.tar.xz "$url"
