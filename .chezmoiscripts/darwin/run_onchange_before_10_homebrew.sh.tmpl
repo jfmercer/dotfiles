@@ -37,6 +37,7 @@ brew update --quiet
      "bat"
      "bash-completion"
      "bats-core"
+     "bun"
      "cheat"
      "chezmoi"
      "colordiff"
@@ -59,7 +60,6 @@ brew update --quiet
      "navi"
      "neovim"
      "nmap"
-     "oven-sh/bun/bun"
      "ripgrep"
      "shellcheck"
      "ssh-copy-id"
@@ -94,6 +94,16 @@ export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 brew trust --quiet --formula "{{ . }}"
 {{- end }}
 {{- end }}
+
+# bun used to come from oven-sh/bun; it is now in homebrew/core. While that tap
+# is installed, a bare "bun" resolves to the tap's formula (brew doctor: "same
+# name as core formulae"), so remove both once before bundle installs core's.
+if grep -qx 'oven-sh/bun/bun' < <(brew list --formula --full-name); then
+    brew uninstall --formula oven-sh/bun/bun
+fi
+if grep -qx 'oven-sh/bun' < <(brew tap); then
+    brew untap oven-sh/bun
+fi
 
 brew bundle --file=/dev/stdin <<EOF
 {{ range ($brews | sortAlpha | uniq) }}
