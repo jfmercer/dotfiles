@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# What the bupdate LaunchAgent runs (Library/LaunchAgents/com.jfmercer.bupdate.plist.tmpl):
+# trim the log to the last $BUPDATE_LOG_DAYS days (default 3), then append one
+# run of bupdate under a timestamped header.
+#
+# brew prints no timestamps, so age is tracked per run: each run starts with a
+# `=== bupdate run <epoch> <date> ===` header, and trimming drops whole runs
+# whose header is older than the cutoff.
+#
+# This script writes the log itself, rather than launchd's StandardOutPath, so
+# the file is never rewritten while launchd holds it open.
+set -euo pipefail
+
+LOG="${BUPDATE_LOG:-$HOME/Library/Logs/bupdate.log}"
+DAYS="${BUPDATE_LOG_DAYS:-3}"
+BUPDATE="${BUPDATE:-$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/bupdate}"
+MARKER='=== bupdate run'
+
+# trim_log <file> <cutoff-epoch>: keep only runs whose header is at or after the
+# cutoff. Lines before the first header (no known age) are dropped.
+trim_log() {
+    local log="$1" cutoff="$2" tmp
+    [ -f "$log" ] || return 0
+    tmp=$(mktemp "$log.XXXXXX")
+    awk -v cutoff="$cutoff" -v marker="$MARKER" '
+        index($0, marker) == 1 { keep = ($4 + 0 >= cutoff) }
+        keep
+    ' "$log" >"$tmp"
+    mv -f "$tmp" "$log"
+}
+
+main() {
+    local now status=0
+    now=$(date +%s)
+    mkdir -p "$(dirname -- "$LOG")"
+    trim_log "$LOG" $((now - DAYS * 24 * 60 * 60))
+
+    printf '%s %s %s ===\n' "$MARKER" "$now" "$(date '+%Y-%m-%d %H:%M:%S %Z')" >>"$LOG"
+    "$BUPDATE" "$@" >>"$LOG" 2>&1 || status=$?
+    printf '=== exit %s ===\n\n' "$status" >>"$LOG"
+    return "$status"
+}
+
+# Sourced-guard so tests can reach trim_log. if/then, not `&&`: see AGENTS.md.
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

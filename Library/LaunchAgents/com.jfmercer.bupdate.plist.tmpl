@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs bin/bupdate hourly, through bin/bupdate-scheduled, which writes
+  ~/Library/Logs/bupdate.log and trims it to the last 3 days. Loaded by
+  .chezmoiscripts/darwin/run_onchange_after_30_bupdate_agent.sh.tmpl, which
+  reloads it whenever this file changes. macOS only (see .chezmoiignore).
+
+  launchd starts jobs with none of the environment zsh builds, so PATH and
+  HOMEBREW_CASK_OPTS are set here; the latter mirrors homebrew/exports.zsh.
+  Absolute paths throughout: launchd expands neither ~ nor $HOME.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jfmercer.bupdate</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{ .chezmoi.sourceDir }}/bin/bupdate-scheduled</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOMEBREW_CASK_OPTS</key>
+    <string>--appdir={{ .chezmoi.homeDir }}/Applications --require-sha</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <!-- Only the wrapper's own failures land here; bupdate's output goes to
+       bupdate.log, which the wrapper writes and trims itself. -->
+  <key>StandardOutPath</key>
+  <string>{{ .chezmoi.homeDir }}/Library/Logs/bupdate-agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{ .chezmoi.homeDir }}/Library/Logs/bupdate-agent.log</string>
+</dict>
+</plist>
