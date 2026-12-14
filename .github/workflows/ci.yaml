@@ -221,7 +221,9 @@ jobs:
           # away rc. Redirect instead.
           while read -r tmpl; do
             out="/tmp/$(echo "$tmpl" | tr '/' '_').sh"
-            chezmoi execute-template < "$tmpl" > "$out"
+            # --source again: init does not persist it, and a template that uses
+            # `include` would otherwise read from ~/.local/share/chezmoi.
+            chezmoi --source="$PWD" execute-template < "$tmpl" > "$out"
             # Renders empty on the other platform; the matching matrix leg lints it.
             # Test for no non-whitespace content rather than `[ -s ]`: a template
             # whose guard closes with `{{ end }}` instead of `{{- end -}}` emits a

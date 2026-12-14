@@ -296,13 +296,15 @@ template_list() {
 }
 
 @test "the bupdate LaunchAgent renders to a valid plist pointing at bin/bupdate-scheduled" {
-    command -v plutil >/dev/null || skip "plutil is macOS-only"
     write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"'
     render_with "$BATS_TEST_TMPDIR/c.yaml" \
         "$REPO_ROOT/Library/LaunchAgents/com.jfmercer.bupdate.plist.tmpl" \
         >"$BATS_TEST_TMPDIR/agent.plist"
-    plutil -lint "$BATS_TEST_TMPDIR/agent.plist"
-    prog=$(plutil -extract ProgramArguments.0 raw "$BATS_TEST_TMPDIR/agent.plist")
+    # python3's plistlib, not plutil: plutil is macOS-only, and a skip on the
+    # Linux leg fails CI's "Assert nothing was skipped" step.
+    prog=$(python3 -I -c 'import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    print(plistlib.load(f)["ProgramArguments"][0])' "$BATS_TEST_TMPDIR/agent.plist")
     [ "$prog" = "$REPO_ROOT/bin/bupdate-scheduled" ]
     [ -x "$prog" ]
 }
