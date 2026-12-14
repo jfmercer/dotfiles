@@ -57,3 +57,9 @@ terminal/
 {{- if or (ne .chezmoi.os "darwin") (get . "work") }}
 .config/git/allowed_signers
 {{- end }}
+
+# LaunchAgents are macOS-only. Loaded by
+# .chezmoiscripts/darwin/run_onchange_after_30_bupdate_agent.sh.tmpl.
+{{- if ne .chezmoi.os "darwin" }}
+Library/
+{{- end }}

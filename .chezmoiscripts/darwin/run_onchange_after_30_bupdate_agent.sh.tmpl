@@ -1,0 +1,28 @@
+{{- if eq .chezmoi.os "darwin" -}}
+#!/usr/bin/env bash
+# (Re)load the hourly bupdate LaunchAgent. run_onchange_: re-runs whenever the
+# plist changes, because launchd keeps the copy it read at load time.
+# plist hash: {{ include "Library/LaunchAgents/com.jfmercer.bupdate.plist.tmpl" | sha256sum }}
+set -euo pipefail
+
+label=com.jfmercer.bupdate
+plist="$HOME/Library/LaunchAgents/$label.plist"
+domain="gui/$(id -u)"
+
+# No GUI session (ssh-only login, some CI runners): nothing to load into.
+if ! launchctl print "$domain" >/dev/null 2>&1; then
+    echo "bupdate agent: no $domain launchd domain; skipping load" >&2
+    exit 0
+fi
+
+launchctl bootout "$domain/$label" 2>/dev/null || true
+# bootout returns before the job is fully gone, so an immediate bootstrap can
+# fail with "Input/output error". Retry briefly.
+for _ in 1 2 3 4 5; do
+    if launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
+        exit 0
+    fi
+    sleep 1
+done
+launchctl bootstrap "$domain" "$plist"
+{{- end -}}

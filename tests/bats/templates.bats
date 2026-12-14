@@ -284,3 +284,25 @@ template_list() {
     done < <(find "$REPO_ROOT/.chezmoiscripts" -name '*.tmpl')
     return "$rc"
 }
+
+# ------------------------------------------------- bupdate LaunchAgent
+
+@test "the bupdate LaunchAgent is applied exactly on macOS" {
+    write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"'
+    ignore=$(render_with "$BATS_TEST_TMPDIR/c.yaml" "$REPO_ROOT/.chezmoiignore")
+    if grep -qx 'Library/' <<<"$ignore"; then ignored=1; else ignored=0; fi
+    if [ "$(uname)" = Darwin ]; then expected=0; else expected=1; fi
+    [ "$ignored" = "$expected" ]
+}
+
+@test "the bupdate LaunchAgent renders to a valid plist pointing at bin/bupdate-scheduled" {
+    command -v plutil >/dev/null || skip "plutil is macOS-only"
+    write_config "$BATS_TEST_TMPDIR/c.yaml" 'email: "a@b.c"'
+    render_with "$BATS_TEST_TMPDIR/c.yaml" \
+        "$REPO_ROOT/Library/LaunchAgents/com.jfmercer.bupdate.plist.tmpl" \
+        >"$BATS_TEST_TMPDIR/agent.plist"
+    plutil -lint "$BATS_TEST_TMPDIR/agent.plist"
+    prog=$(plutil -extract ProgramArguments.0 raw "$BATS_TEST_TMPDIR/agent.plist")
+    [ "$prog" = "$REPO_ROOT/bin/bupdate-scheduled" ]
+    [ -x "$prog" ]
+}
