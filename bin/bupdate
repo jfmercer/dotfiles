@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+# Update Homebrew's index, upgrade everything, then clean up.
+# Extra args go to `brew upgrade` (e.g. `bupdate --greedy`).
+set -euo pipefail
 
-brew update;
-
-brew upgrade --no-ask;
-
-brew cleanup;
+brew update
+brew upgrade --no-ask "$@"
+brew cleanup
