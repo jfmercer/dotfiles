@@ -188,7 +188,7 @@ Topic files are sourced on **every** platform — the `*/*.zsh` glob in `dot_zsh
 
 ### `bin/` scripts
 Custom executables that run in-place from the chezmoi source directory. `system/path.zsh` adds `$DOTFILES/bin` to `$PATH`, so nothing is copied or symlinked elsewhere. Before adding a new script, check here first:
-- `bupdate` — `brew update && brew upgrade && brew cleanup`
+- `bupdate` — `brew update && brew upgrade --no-ask "$@" && brew cleanup`; stops at the first failure, extra args go to `brew upgrade`
 - `bump-deps` — reports and bumps every pinned dependency across the four files that hold them; the only Python script in `bin/`. See "Bumping pinned dependencies" above.
 - `git-*` — custom git subcommands: `backup-branch`, `checkout-default-branch`, `clean-submodules`, `copy-branch-name`, `delete-local-merged`, `nuke`, `promote`, `track`, `unpushed`, `unpushed-stat`, `up`
 
