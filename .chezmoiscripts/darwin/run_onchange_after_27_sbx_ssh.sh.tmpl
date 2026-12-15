@@ -1,0 +1,19 @@
+{{- if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) -}}
+{{- $socket := joinPath .chezmoi.destDir "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" -}}
+{{- /* Render nothing until both are present so a later apply can still configure sbx. */ -}}
+{{- $sbx := or (lookPath "sbx") (lookPath "/opt/homebrew/bin/sbx") (lookPath "/usr/local/bin/sbx") -}}
+{{- with stat $socket -}}
+{{- if and $sbx (eq .type "socket") -}}
+#!/usr/bin/env bash
+set -eu
+
+sbx={{ $sbx | shellQuote }}
+socket={{ $socket | shellQuote }}
+current=$("$sbx" settings get ssh.agentSocketPath)
+if [[ -z "$current" ]]; then
+    "$sbx" settings set ssh.agentSocketPath "$socket"
+    echo "Run 'sbx daemon restart' when ready to use 1Password in existing sandboxes." >&2
+fi
+{{- end -}}
+{{- end -}}
+{{- end -}}
