@@ -10,11 +10,13 @@ AGENTS.md
 CLAUDE.md
 LICENSE.md
 README.md
+.agents/
 .claude/
 .github/
 .vscode/
 install.sh
 scripts/
+skills-lock.json
 tests/
 
 # Topic directories sourced in place by dot_zshrc
