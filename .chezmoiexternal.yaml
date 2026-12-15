@@ -28,14 +28,14 @@
         sha256: "f2e856512c982063d0f4353744a29208e98fc622a474209e3a022969c974654a"
 
 # zsh plugins
-# sindresorhus/pure @ 2026-10-07 (nearest tag: v1.28.4)
+# sindresorhus/pure @ 2026-12-09 (nearest tag: v1.28.5)
 ".local/zsh-plugins/pure":
     type: "archive"
-    url: "https://github.com/sindresorhus/pure/archive/cac55d0b531a0db72294c9bba9453dfa6374c59d.tar.gz"
+    url: "https://github.com/sindresorhus/pure/archive/d88d3653f578f8223b6ab28ce23b90440af87a88.tar.gz"
     exact: true
     stripComponents: 1
     checksum:
-        sha256: "ca7b5529c60d416a70e9ea5284f508fbcab0aa7d72e3a92999a1d9935cf316d5"
+        sha256: "354ddc4286241cd2bc888aef228f6ea164c4dd349ac95b30acb70e1d68d22a56"
 # zsh-users/zsh-autosuggestions @ 2025-06-24 (nearest tag: v0.7.1)
 ".local/zsh-plugins/zsh-autosuggestions":
     type: "archive"
@@ -44,14 +44,14 @@
     stripComponents: 1
     checksum:
         sha256: "20665e469e720e674964a66854d5534b9af78cdfd438512746ecd1ade8e819ce"
-# zsh-users/zsh-completions @ 2026-12-04 (nearest tag: 0.36.0)
+# zsh-users/zsh-completions @ 2026-12-14 (nearest tag: 0.36.0)
 ".local/zsh-plugins/zsh-completions":
     type: "archive"
-    url: "https://github.com/zsh-users/zsh-completions/archive/b5956035a7307e7e0a87a2f2937ad9c715cca72e.tar.gz"
+    url: "https://github.com/zsh-users/zsh-completions/archive/496e684ffa1bc6bb7f89aada79943a40f10b2a00.tar.gz"
     exact: true
     stripComponents: 1
     checksum:
-        sha256: "ee9225d7d784d333e117163116c73b0ba1380d87a9a4125071b34cf05aeb2e05"
+        sha256: "331cdd179ddf2b335951282ae97b72981807c004186f9a2bf8e6f9947bb6fdd8"
 # zsh-users/zsh-history-substring-search @ 2026-09-18 (nearest tag: v1.1.0)
 ".local/zsh-plugins/zsh-history-substring-search":
     type: "archive"
@@ -60,14 +60,14 @@
     stripComponents: 1
     checksum:
         sha256: "b9edc11a4a04d2a5cc23bb7bafd8f02935240a45efe8a2fa61605b7636ecb22f"
-# zsh-users/zsh-syntax-highlighting @ 2026-10-09 (nearest tag: 0.8.0)
+# zsh-users/zsh-syntax-highlighting @ 2026-12-12 (nearest tag: 0.8.0)
 ".local/zsh-plugins/zsh-syntax-highlighting":
     type: "archive"
-    url: "https://github.com/zsh-users/zsh-syntax-highlighting/archive/e6683f20e5c38d3e5447f45845d04ddda75d0f23.tar.gz"
+    url: "https://github.com/zsh-users/zsh-syntax-highlighting/archive/0c549153c86faeac6078497c9c34a4abb11da001.tar.gz"
     exact: true
     stripComponents: 1
     checksum:
-        sha256: "6e8258a74e6f3cac03e1bb5ee72504bc4d819904e9aa742d62f60833168db265"
+        sha256: "f33aa1b86af4411e517c2acfff02b56fdf94e873ca5c95687f0f5b65ef7dc871"
 # agkozak/zsh-z @ 2026-10-02 (nearest tag: v2.0.1)
 ".local/zsh-plugins/zsh-z":
     type: "archive"
