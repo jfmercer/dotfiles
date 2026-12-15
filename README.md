@@ -43,6 +43,22 @@ Everything downstream of that *is* pinned and verified: all `.chezmoiexternal.ya
 
 If that residual trust is not acceptable, clone the repo over SSH and run `./install.sh` directly instead of piping anything into a shell.
 
+## Docker Sandboxes and 1Password
+
+On Macs with `work: false`, run `chezmoi apply` with `sbx` installed and the
+1Password SSH agent running. If `ssh.agentSocketPath` is empty, chezmoi sets
+it to the 1Password socket for all local Docker Sandboxes. It leaves your
+shell's `SSH_AUTH_SOCK` and Docker's forwarding toggle alone.
+
+When you can interrupt existing sessions, run `sbx daemon restart`. Check
+the identities inside a sandbox with `ssh-add -l`. Sandbox processes can
+request signatures, so choose **Per key, per request** in 1Password's SSH
+agent settings if you want to approve each use.
+
+To revert, run `sbx settings unset ssh.agentSocketPath` and restart the daemon.
+This restores Docker's default client agent selection. To disable forwarding
+entirely, use `sbx settings set ssh.agentForwardingEnabled false`.
+
 ## Troubleshooting
 
 ### Debug Installation
