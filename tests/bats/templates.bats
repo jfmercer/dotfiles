@@ -349,3 +349,29 @@ STUB
     bash -c "$output"
     [ "$(cat "$STUB_LOG")" = "$get"$'\nsettings\nset\nssh.agentSocketPath\n'"$dir/agent.sock" ]
 }
+
+@test "Touch ID alerts require both a personal Mac and local opt-in" {
+    local config="$BATS_TEST_TMPDIR/config.yaml"
+    local tmpl="$REPO_ROOT/Library/LaunchAgents/com.jfmercer.touch-id-alert.plist.tmpl"
+    local loader="$REPO_ROOT/.chezmoiscripts/darwin/run_onchange_after_31_touch_id_alert.sh.tmpl"
+    CM+=(--destination "$BATS_TEST_TMPDIR")
+    write_config "$config" 'work: false'
+    [ -z "$(render_with "$config" "$tmpl")" ]
+    before=$(render_with "$config" "$loader")
+    mkdir -p "$BATS_TEST_TMPDIR/.config/chezmoi"
+    touch "$BATS_TEST_TMPDIR/.config/chezmoi/touch-id-alert.enabled"
+    render_with "$config" "$tmpl" >"$BATS_TEST_TMPDIR/alert.plist"
+    if [ "$(uname)" = Darwin ]; then
+        python3 -I -c 'import plistlib,sys
+with open(sys.argv[1], "rb") as f:
+    assert plistlib.load(f)["ProgramArguments"] == ["/usr/bin/swift", sys.argv[2]]' \
+            "$BATS_TEST_TMPDIR/alert.plist" "$REPO_ROOT/scripts/touch-id-alert.swift"
+        [ "$before" != "$(render_with "$config" "$loader")" ]
+    else
+        [ ! -s "$BATS_TEST_TMPDIR/alert.plist" ]
+    fi
+    write_config "$config" 'work: true'
+    [ -z "$(render_with "$config" "$tmpl")" ]
+    write_config "$config" 'email: "a@b.c"'
+    [ -z "$(render_with "$config" "$tmpl")" ]
+}

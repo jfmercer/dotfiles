@@ -8,6 +8,8 @@
 # Docs and repo metadata
 AGENTS.md
 CLAUDE.md
+GLOSSARY.md
+docs/
 LICENSE.md
 README.md
 .agents/

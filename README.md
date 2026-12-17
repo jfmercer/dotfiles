@@ -123,3 +123,22 @@ I have borrowed heavily from the following:
 * [Felipe Santos](https://github.com/felipecrs/dotfiles) - chezmoi inspiration
 * [Mike Kasberg](https://github.com/mkasberg/dotfiles) - chezmoi inspiration
 * [Tom Payne](https://github.com/twpayne/dotfiles) - chezmoi inspiration
+
+### Touch ID reminders on a personal Mac
+
+Run `swift scripts/touch-id-alert.swift --probe` from the dotfiles source directory.
+Check that a signing prompt and an SSH approval both produce a Ping, repeat after
+15 seconds, and return to idle on dismissal. Press Ctrl-C to stop the probe.
+The detector uses [window metadata](docs/adr/0001-touch-id-alerts.md) and can
+miss prompts after macOS or 1Password updates. It needs Swift Command Line Tools.
+
+After verifying both prompts, enable the LaunchAgent with `work: false` in
+your chezmoi config by running these commands.
+
+```sh
+touch ~/.config/chezmoi/touch-id-alert.enabled
+chezmoi apply
+```
+
+To disable it, remove the marker and run `chezmoi apply` again.
+Generic errors appear in Console under `com.jfmercer.touch-id-alert`.
