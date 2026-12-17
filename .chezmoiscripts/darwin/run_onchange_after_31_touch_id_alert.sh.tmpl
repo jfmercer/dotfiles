@@ -1,0 +1,21 @@
+{{- if eq .chezmoi.os "darwin" -}}
+#!/usr/bin/env bash
+# Reload when the source, plist or opt-in changes. An empty plist template
+# removes the managed file, so boot out an existing job on opt-out too.
+# source: {{ include "scripts/touch-id-alert.swift" | sha256sum }}
+# plist: {{ includeTemplate "Library/LaunchAgents/com.jfmercer.touch-id-alert.plist.tmpl" . | sha256sum }}
+set -eu
+domain="gui/$(id -u)"
+label=com.jfmercer.touch-id-alert
+plist="$HOME/Library/LaunchAgents/$label.plist"
+launchctl print "$domain" >/dev/null 2>&1 || exit 0
+if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$label"
+fi
+[[ -f "$plist" ]] || exit 0
+for _ in 1 2 3 4 5; do
+    launchctl bootstrap "$domain" "$plist" 2>/dev/null && exit 0
+    sleep 1
+done
+launchctl bootstrap "$domain" "$plist"
+{{- end -}}

@@ -1,0 +1,21 @@
+{{- if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) (stat (joinPath .chezmoi.destDir ".config/chezmoi/touch-id-alert.enabled")) -}}
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jfmercer.touch-id-alert</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/swift</string>
+    <string>{{ joinPath .chezmoi.sourceDir "scripts/touch-id-alert.swift" | html }}</string>
+  </array>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
+{{- end -}}
