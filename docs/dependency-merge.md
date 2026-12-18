@@ -33,7 +33,7 @@ for pr in jfmercer/dotfiles/pulls/164 jfmercer/arsenale/pulls/25; do
   gh api "repos/$repo/commits/$landed" --jq '[.sha,(.parents|length),.commit.verification.verified,.commit.verification.reason]'
 done
 gh api repos/jfmercer/arsenale/rulesets/29389969 |
-  jq --slurpfile policy .github/rulesets/master.json 'contains($policy[0]) and .bypass_actors == [] and (.rules|length)==7'
+  jq --slurpfile policy .github/rulesets/master.json '{name,target,enforcement,conditions,rules,bypass_actors} == $policy[0]'
 gh api repos/jfmercer/arsenale/rulesets/rule-suites/5936374824 \
   --jq '[.ref,.after_sha,.result, (.rule_evaluations[] | [.rule_type,.enforcement,.result])]'
 ```
@@ -56,8 +56,14 @@ before PR creation on `false / unknown_key` and reached PR creation on
 
 ## One-time setup before the next bump
 
-Use the repository owner (jfmercer) for both signing and `DEPS_PR_TOKEN`. Keep the existing
-repository-scoped PAT with Contents, Pull requests and Workflows write.
+Use the repository owner (jfmercer) for signing and keep the existing
+repository-scoped `DEPS_PR_TOKEN` with Contents, Pull requests and Workflows
+write. In Settings → Environments create `dependency-signing`. Under
+**Deployment branches and tags**, select **Selected branches and tags**
+and allow only the branch `master` (no tags). Verify this restriction before
+adding the key. Store it only in that environment. A repository secret
+would let workflows on other branches request it.
+
 Generate a fresh passphrase-free SSH key in a private temporary directory
 on a trusted machine. Register **only the public key** as a
 [signing key](https://docs.github.com/en/authentication/managing-commit-signature-verification/adding-a-new-ssh-key-to-your-github-account),
@@ -70,7 +76,7 @@ dir=$(mktemp -d)
 ssh-keygen -q -t ed25519 -N '' -C dotfiles-weekly -f "$dir/weekly"
 cat "$dir/weekly.pub"
 # Register the public key in GitHub account settings before continuing.
-gh secret set DEPS_SIGNING_KEY -R jfmercer/dotfiles < "$dir/weekly"
+gh secret set DEPS_SIGNING_KEY --env dependency-signing -R jfmercer/dotfiles < "$dir/weekly"
 rm "$dir/weekly" "$dir/weekly.pub"
 rmdir "$dir"
 ```

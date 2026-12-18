@@ -38,6 +38,7 @@ jobs:
   check:
     # Only trusted master code may handle signing and publication secrets.
     if: github.ref == 'refs/heads/master'
+    environment: dependency-signing
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -305,7 +306,7 @@ jobs:
           # Check GitHub's trust decision for this exact commit before opening
           # or editing a PR. A locally valid key may be unregistered or revoked.
           sha=$(git rev-parse HEAD)
-          verification=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.commit.verification | [.verified,.reason] | @tsv')
+          verification=$(scripts/retry.sh 5 gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.commit.verification | [.verified,.reason] | @tsv')
           echo "$sha verification: $verification"
           if [[ "$verification" != $'true\tvalid' ]]; then
             echo "::error::GitHub did not verify the dependency commit. See docs/dependency-merge.md."
