@@ -327,7 +327,7 @@ STUB
     # Bind from inside the directory to stay under the Unix socket path limit.
     mkdir -p "$dir"
     (cd "$dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("agent.sock")')
-    for setting in 'work: true' 'email: "legacy@example.com"'; do
+    for setting in 'work: true' 'work: "false"' 'work: 0' 'email: "legacy@example.com"'; do
         write_config "$config" "$setting"
         run render_with "$config" "$tmpl"
         assert_success

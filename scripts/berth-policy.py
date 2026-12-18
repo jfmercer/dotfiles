@@ -107,13 +107,18 @@ def write_private(directory, prefix, data):
 MARKER = b"Managed by dotfiles for Berth.\n"
 
 
+def ensure_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    if not checked(path, directory=True):
+        raise ValueError(f"directory disappeared at {path}")
+
+
 def reconcile_kit(directory, activate):
     kit = directory / "kit"
     if not checked(kit, directory=True):
         if not activate:
             return
-        kit.mkdir(mode=0o700)
-        checked(kit, directory=True)
+        ensure_directory(kit)
     marker = kit / ".dotfiles-managed"
     current = read(marker)
     if activate:
@@ -142,19 +147,25 @@ def publish(policy, old, data, activate, chezmoi):
             reconcile_kit(policy.parent, True)
         if read(policy) != old:
             raise ValueError("policy changed during apply")
-        if old != data:
-            os.replace(candidate, policy)
-        if read(policy) != data:
-            raise ValueError("policy verification failed")
-    finally:
+        if old == data:
+            candidate.unlink()
+            return
+        # The candidate has already been read back. Commit activation last,
+        # with no fallible verification or cleanup after the rename.
+        os.replace(candidate, policy)
+    except Exception:
         candidate.unlink(missing_ok=True)
+        raise
+    if not activate and read(policy) != DISABLED:
+        raise ValueError("disablement verification failed")
 
 
 def installed(home):
-    return shutil.which("berth") or any(
-        path.is_file() and os.access(path, os.X_OK)
-        for path in (home / ".local/bin/berth", Path("/opt/homebrew/bin/berth"),
-                     Path("/usr/local/bin/berth")))
+    search = [str(home / ".local/bin"), os.environ.get("PATH", os.defpath)]
+    # A separate destination may belong to a different machine.
+    if home == Path.home():
+        search.extend(("/opt/homebrew/bin", "/usr/local/bin"))
+    return shutil.which("berth", path=os.pathsep.join(search)) is not None
 
 
 def provision(home, activate, chezmoi):
@@ -164,8 +175,7 @@ def provision(home, activate, chezmoi):
         if not checked(path, directory=True):
             if not activate and not installed(home):
                 return
-            path.mkdir(mode=0o700)
-            checked(path, directory=True)
+            ensure_directory(path)
     old = read(policy)
     previous = validated(old, chezmoi) if old is not None else None
     if activate:

@@ -10,6 +10,7 @@ setup() {
     policy="$dir/config.toml"
     config="$BATS_TEST_TMPDIR/config.yaml"
     os=darwin
+    ineligible=('work: true' 'work: "false"' 'work: 0' 'email: old')
     id=550e8400-e29b-41d4-a716-446655440000
     active=$'schema_version = 1\nenabled = true\nmanaged = true\nactivation_id = "'"$id"'"'
     disabled=$'schema_version = 1\nenabled = false\nmanaged = true'
@@ -30,7 +31,7 @@ provision() {
     printf 'data:\n  %s\n' "$1" > "$config"
     for hook in run_before_00_berth run_after_99_berth; do
         render "$hook" || return 1
-        bash "$BATS_TEST_TMPDIR/hook" || return 1
+        env PATH="$(only_stubs python3)" bash "$BATS_TEST_TMPDIR/hook" || return 1
     done
 }
 
@@ -52,11 +53,12 @@ seed() {
     [ "$(cat "$policy")" = "$disabled" ]
     provision 'work: false'
     grep -qx 'enabled = true' "$policy"
-    ! cmp -s "$home/original" "$policy"
+    run cmp -s "$home/original" "$policy"
+    [ "$status" -eq 1 ]
 }
 
 @test "ineligible Macs distinguish absent installs and preserve disabled files" {
-    for setting in 'work: true' 'work: "false"' 'work: 0' 'email: old'; do
+    for setting in "${ineligible[@]}"; do
         provision "$setting"
         [ ! -e "$dir" ]
     done
@@ -64,12 +66,17 @@ seed() {
 echo berth >> "$STUB_LOG"
 exit 1
 STUB
-    provision 'work: true'
-    [ "$(cat "$policy")" = "$disabled" ]
-    for state in "$disabled" "${disabled%$'\nmanaged = true'}"; do
-        seed "$state"
-        provision 'work: true'
-        [ "$(cat "$policy")" = "$state" ]
+    provision 'work: false'
+    grep -qx 'enabled = true' "$policy"
+    for setting in "${ineligible[@]}"; do
+        mv "$policy" "$home/prior"
+        provision "$setting"
+        [ "$(cat "$policy")" = "$disabled" ]
+        for state in "$disabled" "${disabled%$'\nmanaged = true'}"; do
+            seed "$state"
+            provision "$setting"
+            [ "$(cat "$policy")" = "$state" ]
+        done
     done
     [ ! -s "$STUB_LOG" ]
 }
@@ -82,13 +89,16 @@ STUB
         assert_failure
         [[ "$output" != *hidden* ]]
         [ "$(cat "$policy")" = "$prior" ]
-        provision 'work: "false"'
-        [ "$(cat "$policy")" = "$disabled" ]
-        local backups=("$dir"/config.toml.bak.*)
-        [ "${#backups[@]}" -eq 1 ]
-        [ "$(cat "${backups[0]}")" = "$prior" ]
-        [ -n "$(find "${backups[0]}" -user "$(id -un)" -perm 0600)" ]
-        mv "${backups[0]}" "$home/last"
+        for setting in "${ineligible[@]}"; do
+            seed "$prior"
+            provision "$setting"
+            [ "$(cat "$policy")" = "$disabled" ]
+            local backups=("$dir"/config.toml.bak.*)
+            [ "${#backups[@]}" -eq 1 ]
+            [ "$(cat "${backups[0]}")" = "$prior" ]
+            [ -n "$(find "${backups[0]}" -user "$(id -un)" -perm 0600)" ]
+            mv "${backups[0]}" "$home/last"
+        done
     done
     seed "${disabled%$'\nmanaged = true'}"
     run provision 'work: false'
@@ -158,6 +168,8 @@ STUB
 
 @test "Linux skips all prior policies, even with Berth installed" {
     os=linux
+    provision 'work: false'
+    [ ! -e "$dir" ]
     make_stub berth <<'STUB'
 echo berth >> "$STUB_LOG"
 STUB
@@ -177,7 +189,7 @@ STUB
 }
 
 @test "managed policy is replaced atomically in both directions" {
-    for setting in 'work: 0' 'email: old' 'work: "false"' 'work: true'; do
+    for setting in "${ineligible[@]}"; do
         seed "$active"
         exec 8< "$policy"
         provision "$setting"
@@ -187,8 +199,9 @@ STUB
         provision 'work: false'
         [ "$(cat <&8)" = "$disabled" ]
         grep -qx 'enabled = true' "$policy"
-        ! grep -q "$id" "$policy"
         exec 8<&-
+        run grep -q "$id" "$policy"
+        [ "$status" -eq 1 ]
     done
 }
 
