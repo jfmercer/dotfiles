@@ -12,6 +12,7 @@ REPO = "jfmercer/dotfiles"
 ROOT = f"repos/{REPO}"
 POLICY = Path(__file__).resolve().parents[1] / ".github/rulesets/master.json"
 GH = ["gh", "api", "--hostname", "github.com"]
+POLICY_FIELDS = {"name", "target", "conditions", "rules", "enforcement", "bypass_actors"}
 
 
 def get(endpoint, *options):
@@ -23,7 +24,7 @@ def validate(policy):
     simple = {"creation", "deletion", "non_fast_forward", "required_linear_history",
               "required_signatures"}
     rules = {rule["type"]: rule for rule in policy["rules"]}
-    if (set(policy) != {"name", "target", "conditions", "rules", "enforcement", "bypass_actors"}
+    if (set(policy) != POLICY_FIELDS
             or policy["name"] != "master" or policy["target"] != "branch"
             or policy["enforcement"] != "active" or policy["bypass_actors"] != []
             or policy["conditions"] != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
@@ -59,8 +60,7 @@ def validate(policy):
 def normalized(data, hidden=False):
     if data is None:
         return []
-    fields = {key: data.get(key) for key in
-              ("name", "target", "conditions", "rules", "enforcement", "bypass_actors")}
+    fields = {key: data.get(key) for key in POLICY_FIELDS}
     if hidden:
         del fields["bypass_actors"]
     fields["rules"] = sorted(fields["rules"] or [], key=lambda rule: rule["type"])
