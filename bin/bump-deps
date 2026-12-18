@@ -68,6 +68,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 CI = ".github/workflows/ci.yaml"
 DEPS = ".github/workflows/deps.yaml"
+MASTER_RULESET = ".github/workflows/master-ruleset.yaml"
 WORKFLOWS = ".github/workflows"
 LOCKFILE = ".github/workflows/actions.lock"
 LINUX = ".chezmoiscripts/linux/run_onchange_before_10_installs.sh.tmpl"
@@ -264,8 +265,8 @@ VERSION_PINS = [
 # compares against the latest release, and what makes a moved tag an error at
 # run time rather than a warning.
 #
-#   files    a list, not a single path: actions/checkout is used by both
-#            workflows, and rewriting one file while leaving the other behind
+#   files    a list, not a single path: actions/checkout is used by all
+#            workflows, and rewriting one file while leaving another behind
 #            would leave the tree inconsistent while still reporting "current".
 #   pattern  one capture group, the tag. Anchored on the right so v7.0.1 cannot
 #            match the front of a longer ref.
@@ -273,7 +274,7 @@ VERSION_PINS = [
 ACTION_PINS = [
     {
         "name": "actions/checkout",
-        "files": [CI, DEPS],
+        "files": [CI, DEPS, MASTER_RULESET],
         "pattern": r"actions/checkout@(v?\d+\.\d+\.\d+)(?![\w.])",
         "repo": "actions/checkout",
     },

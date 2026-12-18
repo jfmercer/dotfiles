@@ -7,7 +7,7 @@ not find it. It is loaded here by file path instead.
 
 It also resolves everything relative to a module-level ``REPO`` constant computed
 from ``__file__``, and its editing functions write in place. Tests therefore build
-a miniature repo in a temp directory -- containing only the five files that hold
+a miniature repo in a temp directory -- containing only the files that hold
 pins -- and repoint ``REPO`` at it. Nothing in the real tree is touched, and the
 fixtures can be corrupted freely to reach the invariant-violation branches, which
 are otherwise unreachable without breaking the actual repo.
@@ -113,7 +113,7 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3.0.0
 """
 
-# actions/checkout is pinned in both workflows, which is the whole reason ACTION
+# actions/checkout is pinned in multiple workflows, which is the whole reason ACTION
 # pins carry a list of files. A fixture with only ci.yaml would let a regression
 # that silently ignores the second file pass.
 DEPS_YAML = """\
@@ -128,7 +128,15 @@ jobs:
         run: gh actions-lock --version
 """
 
-# What `gh actions-lock` would write for the two workflows above, byte for byte
+MASTER_RULESET_YAML = """\
+name: Master ruleset drift
+jobs:
+  check:
+    steps:
+      - uses: actions/checkout@v7.0.1
+"""
+
+# What `gh actions-lock` would write for the workflows above, byte for byte
 # in shape. check_invariants() reads the `workflows:` half for coverage, and
 # gather() reads `dependencies:` for the locked commit it displays.
 ACTIONS_LOCK = f"""\
@@ -141,6 +149,8 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'gitleaks/gitleaks-action@v3.0.0'
     '.github/workflows/deps.yaml':
+        - 'actions/checkout@v7.0.1'
+    '.github/workflows/master-ruleset.yaml':
         - 'actions/checkout@v7.0.1'
 dependencies:
     'actions/checkout@v7.0.1':
@@ -222,6 +232,7 @@ FIXTURES = {
     "install.sh": INSTALL_SH,
     ".github/workflows/ci.yaml": CI_YAML,
     ".github/workflows/deps.yaml": DEPS_YAML,
+    ".github/workflows/master-ruleset.yaml": MASTER_RULESET_YAML,
     ".github/workflows/actions.lock": ACTIONS_LOCK,
     ".chezmoiscripts/linux/run_onchange_before_10_installs.sh.tmpl": LINUX_TMPL,
     ".chezmoiexternal.yaml": EXTERNALS_YAML,

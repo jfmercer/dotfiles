@@ -297,7 +297,7 @@ jobs:
       # Explicit paths, not a bare directory: if a glob ever stops matching, an
       # empty file list would otherwise read as "clean".
       - name: actionlint
-        run: actionlint -verbose .github/workflows/ci.yaml .github/workflows/deps.yaml
+        run: actionlint -verbose .github/workflows/*.yaml
 
       # GH_TOKEN is not optional. Without it zizmor drops every online audit --
       # impostor-commit, ref-version-mismatch, stale-action-refs,
