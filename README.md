@@ -43,7 +43,42 @@ Everything downstream of that *is* pinned and verified: all `.chezmoiexternal.ya
 
 If that residual trust is not acceptable, clone the repo over SSH and run `./install.sh` directly instead of piping anything into a shell.
 
-## Docker Sandboxes and 1Password
+## Docker Sandboxes and Berth
+
+Install Docker Sandboxes manually when you want to use it. A full
+`chezmoi apply` can prepare Berth without Docker, Berth or 1Password.
+On macOS, only a Boolean `work: false` in the generated chezmoi config
+qualifies. Noninteractive initialization defaults to false. Linux skips
+these steps entirely.
+
+Personal Macs stage a private kit marker and publish a minimal managed
+`~/.config/berth/config.toml` at the end of apply. Routine applies retain
+the activation ID. If the file is malformed, repair it first. Standalone
+files require explicit adoption. Automatic adoption is unavailable.
+Check ownership, remove unsafe links and use 0700 for Berth directories
+and 0600 for files if apply reports permission errors.
+
+### Retire a personal Mac
+
+1. Recover uncommitted work and export anything you need while you still
+   have access. Stop running agents and workloads separately through Docker
+   Sandboxes. Revocation leaves sessions, sandbox copies, clones and task
+   records intact.
+2. Set `data.work` to Boolean `true` in `~/.config/chezmoi/chezmoi.yaml`
+   and run a full `chezmoi apply`. Editing the classification alone leaves
+   the old policy effective. The first Mac hook revokes access before
+   Homebrew. If apply fails, verify that `~/.config/berth/config.toml`
+   says `enabled = false` or is absent. Treat a failed backup or replacement
+   as potentially active access until you verify it.
+3. Review private `config.toml.bak.*` files beside the policy for standalone
+   or malformed settings, and any modified or unexpected kit files left in
+   place. Never restore an old activation ID. Returning to personal mode
+   with a fresh apply after managed disablement creates a new ID.
+4. Review Docker's global preferences manually. Restore your previous text
+   copy and image paste settings, and undo the SSH override below if needed.
+   Apply makes no Docker calls on work or unclassified Macs.
+
+### 1Password SSH agent
 
 On Macs with `work: false`, run `chezmoi apply` with `sbx` installed and the
 1Password SSH agent running. If `ssh.agentSocketPath` is empty, chezmoi sets

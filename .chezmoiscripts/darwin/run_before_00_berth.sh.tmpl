@@ -1,0 +1,4 @@
+{{- if and (eq .chezmoi.os "darwin") (not (deepEqual (get . "work") false)) -}}
+#!/bin/sh
+exec python3 -I {{ joinPath .chezmoi.sourceDir "scripts/berth-policy.py" | shellQuote }} revoke {{ .chezmoi.destDir | shellQuote }} {{ .chezmoi.executable | shellQuote }}
+{{- end -}}
