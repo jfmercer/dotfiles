@@ -166,18 +166,31 @@ actors from read-only callers. A warning means the comparison is partial.
 Use repository **Administration: write** for a complete check and for changes.
 See [GitHub's ruleset API](https://docs.github.com/en/rest/repos/rules).
 
-See [weekly dependency merge evidence and signing setup](docs/dependency-merge.md)
-before enabling the ruleset.
+[Master ruleset drift](.github/workflows/master-ruleset.yaml) runs on pushes
+to master, daily at 06:17 UTC and from **Actions → Master ruleset drift →
+Run workflow**. It has read-only access and cannot verify hidden bypass
+actors. Run the same check with write access after settings changes and
+confirm GitHub returns an empty `bypass_actors` array.
 
-### Initial provisioning (FT-84)
+### Activation and verification
 
-Keep classic protection active and back up its settings first. Verify that
-repository merge settings allow only squash merges. Confirm that the check
-reports a missing ruleset, then import the reviewed JSON once in Settings →
-Rules → Rulesets. Verify the repository, branch selection and numeric ID in
-GitHub. Commit that ID alone in `.github/rulesets/master.id`. Before retiring
-classic protection, check again with write access and verify ordinary and
-automated PRs can merge and direct pushes are blocked.
+[Ruleset 29938760](https://github.com/jfmercer/dotfiles/rules/29938760)
+is pinned in [.github/rulesets/master.id](.github/rulesets/master.id).
+Keep repository merges squash-only. The initial comparison with write
+access confirmed the full policy and empty bypass list while classic
+protection remained active. Do not import a second copy.
+
+Before removing classic protection, verify an ordinary PR and a
+[signed weekly dependency PR](docs/dependency-merge.md) both squash-merge
+without bypass. Match each landed SHA to a passing master rule suite.
+Check `gh api repos/jfmercer/dotfiles/rules/branches/master` before and
+after removal. Confirm all seven rules come from the pinned ID, including
+`pull_request` to block direct pushes. Repeat the write-access comparison.
+
+A squash creates one new commit. Run `git delete-local-merged --dry-run`
+from updated master. Multi-commit branches often lack individual patch
+matches, so inspect the merged PR and any extra local commits before
+cleaning up a retained branch manually.
 
 ### Reconciliation and rollback
 
@@ -192,6 +205,11 @@ Reverting Git alone leaves GitHub unchanged. To restore a previous reviewed
 policy, check out its policy and validator, verify the same ruleset ID, review
 the diff and apply again. To undo the migration, restore and verify classic
 protection **before** disabling the ruleset, then restore prior merge settings.
+Use the saved classic settings in Settings → Branches for `master`. Restore
+signed commits, PRs with zero approvals and strict status checks with no
+named checks. Leave force pushes and deletions off. Compare
+`gh api repos/jfmercer/dotfiles/branches/master/protection` with the backup,
+including `required_signatures.enabled`, before switching enforcement off.
 
 ## Credits
 

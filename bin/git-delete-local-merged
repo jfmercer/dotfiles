@@ -14,12 +14,10 @@
 #      what a merge-commit workflow leaves behind. Deleted with `git branch -d`.
 #
 #   2. Every one of its commits is already upstream as a patch-identical commit
-#      (`git cherry`), AND it has no remote-tracking branch. This repo is
-#      rebase-merge only -- GitHub has allow_squash_merge and allow_merge_commit
-#      off -- so merging replays a branch onto master under new SHAs and its tip
-#      is never an ancestor of anything. Case 1 alone can therefore never fire
-#      here, which is why this script sat broken for years without it being
-#      obvious that it was inert as well as buggy.
+#      (`git cherry`), AND it has no remote-tracking branch. This repo uses
+#      squash merges. A single-commit squash can still match by patch ID.
+#      A multi-commit squash usually combines the patches, so the branch
+#      stays for manual review.
 #
 #      Both signals are required. Patch identity says the work landed; the
 #      absent remote branch says you are done with it. Either one alone is

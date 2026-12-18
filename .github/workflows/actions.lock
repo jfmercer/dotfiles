@@ -8,6 +8,8 @@ workflows:
         - 'gitleaks/gitleaks-action@v3.0.0'
     '.github/workflows/deps.yaml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/master-ruleset.yaml':
+        - 'actions/checkout@v7.0.1'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'

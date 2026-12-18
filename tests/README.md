@@ -45,11 +45,11 @@ the code where a bug is either invisible or dangerous:
   not found`, deleting nothing), and it filtered with an unanchored `grep -v
   master`, which skipped `feature/master-fix` and protected nothing named `main`.
 
-  Fixing those revealed the deeper problem: this repo is **rebase-merge only**,
-  so a merged branch is replayed under new SHAs and no ancestry test can ever
-  see it. The script's second predicate — commits patch-identical upstream
-  **and** remote branch gone — is what makes it work here, and it deletes with
-  `git branch -D`, since git regards those branches as unmerged. Both signals
+  This repo uses squash merges. A single-commit squash can preserve patch
+  identity while losing ancestry. Multi-commit squashes usually lose both,
+  so the script conservatively retains those branches. The second predicate
+  requires patch-identical commits upstream and a missing remote branch.
+  It deletes with `git branch -D` because Git sees an unmerged tip. Both signals
   are required, and the suite pins that: dropping either one turns exactly one
   test red (see the table below). Real git against a throwaway repo per test,
   with a bare `origin` and a simulated rebase merge; nothing is stubbed.
@@ -77,8 +77,8 @@ the code where a bug is either invisible or dangerous:
   `deps.yaml` leaves the tree inconsistent while `--check` still reports
   "current"; and a tag rewritten without regenerating
   `.github/workflows/actions.lock` leaves a diff that looks complete and a tree
-  the runner rejects. So `fixture_repo` carries **both** workflow files *and* a
-  lockfile, and the tests assert across all three. `relock()` itself shells out
+  the runner rejects. So `fixture_repo` carries all three workflow files *and* a
+  lockfile, and the tests assert across all four. `relock()` itself shells out
   to `gh actions-lock` and is stubbed; what is tested is that `--apply` calls it
   exactly once and fails loudly when the extension is missing.
 

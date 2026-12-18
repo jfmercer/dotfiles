@@ -480,9 +480,9 @@ class ReplaceActionPin(unittest.TestCase):
     def test_rewrites_the_tag(self):
         with fixture_repo() as repo:
             n = bump_deps.replace_action_pin(pin("actions/checkout"), "v8.0.0")
-            self.assertEqual(n, 3)  # two in ci.yaml, one in deps.yaml
-            for rel in (".github/workflows/ci.yaml", ".github/workflows/deps.yaml"):
-                text = read(repo, rel)
+            self.assertEqual(n, 4)  # two in CI and one in each other workflow
+            for workflow in ("ci.yaml", "deps.yaml", "master-ruleset.yaml"):
+                text = read(repo, f".github/workflows/{workflow}")
                 self.assertIn("actions/checkout@v8.0.0", text)
                 self.assertNotIn("actions/checkout@v7.0.1", text)
 
@@ -510,7 +510,7 @@ class ReplaceActionPin(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_nothing_to_replace_is_a_problem(self):
-        empty = {".github/workflows/ci.yaml": "name: CI\n", ".github/workflows/deps.yaml": "name: d\n"}
+        empty = {path: "name: empty\n" for path in pin("actions/checkout")["files"]}
         with fixture_repo(**empty):
             with self.assertRaises(Problem):
                 bump_deps.replace_action_pin(pin("actions/checkout"), "v8.0.0")

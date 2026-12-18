@@ -51,7 +51,7 @@ add_remote() {
     git push -q -u origin master
 }
 
-# rebase_merge <branch> -- what GitHub's rebase merge does to this repo: replay
+# rebase_merge <branch> -- simulate a rebase merge by replaying
 # the branch's commits onto master as new commits with new SHAs, so the branch
 # tip is never an ancestor of master.
 rebase_merge() {
@@ -137,8 +137,8 @@ retire_remote_branch() {
 
 # --- rebase merge -------------------------------------------------------
 #
-# This repo is rebase-merge only, so a merged branch is replayed onto master
-# under a new SHA and the ancestry test above can never fire for it. Both
+# Replaying a branch under a new SHA exercises patch matching without
+# ancestry, as can a single-commit squash on this repo. Both
 # signals are required: the commits are upstream by patch id, AND the remote
 # branch is gone. Either alone is ambiguous, so either alone must not delete.
 
