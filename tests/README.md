@@ -16,6 +16,7 @@ cd tests/python && python3 -m unittest # one runner, verbose
 |-------|-------|
 | bats suites | `bats-core` (`brew install bats-core`, or the pinned tarball CI installs) |
 | `herdr_reload_all.bats` | `jq` |
+| `master_ruleset.bats` | Python 3 and `jq` (GitHub CLI is stubbed) |
 | `templates.bats` | `chezmoi` |
 | `test_bump_deps.py` | python3 only — no pip, no `gh`, no network |
 
