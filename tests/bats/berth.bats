@@ -1,0 +1,243 @@
+#!/usr/bin/env bats
+load helpers/stub.bash
+
+setup() {
+    command -v chezmoi >/dev/null || skip "chezmoi not installed"
+    setup_sandbox
+    home="$BATS_TEST_TMPDIR/home"
+    mkdir "$home"
+    dir="$home/.config/berth"
+    policy="$dir/config.toml"
+    config="$BATS_TEST_TMPDIR/config.yaml"
+    os=darwin
+    ineligible=('work: true' 'work: "false"' 'work: 0' 'email: old')
+    id=550e8400-e29b-41d4-a716-446655440000
+    active=$'schema_version = 1\nenabled = true\nmanaged = true\nactivation_id = "'"$id"'"'
+    disabled=$'schema_version = 1\nenabled = false\nmanaged = true'
+    make_stub sbx <<'STUB'
+echo sbx >> "$STUB_LOG"
+exit 1
+STUB
+    cm=(chezmoi -S "$REPO_ROOT" -D "$home" -c "$config")
+}
+
+render() {
+    { printf '{{ $_ := set .chezmoi "os" "%s" }}' "$os"; cat "$REPO_ROOT/.chezmoiscripts/darwin/$1.sh.tmpl"; } |
+        "${cm[@]}" execute-template > "$BATS_TEST_TMPDIR/hook"
+}
+
+provision() {
+    local hook
+    printf 'data:\n  %s\n' "$1" > "$config"
+    for hook in run_before_00_berth run_after_99_berth; do
+        render "$hook" || return 1
+        env PATH="$(only_stubs python3)" bash "$BATS_TEST_TMPDIR/hook" || return 1
+    done
+}
+
+seed() {
+    mkdir -p -m 700 "$dir"
+    printf '%s\n' "$1" > "$policy"
+    chmod 600 "$policy"
+}
+
+@test "only Boolean false activates and reactivation retires the prior ID" {
+    provision 'work: false'
+    grep -qx 'managed = true' "$policy"
+    grep -qx 'enabled = true' "$policy"
+    grep -Eq '^activation_id = "[a-f0-9-]{36}"$' "$policy"
+    cp "$policy" "$home/original"
+    provision 'work: false'
+    cmp "$home/original" "$policy"
+    provision 'work: true'
+    [ "$(cat "$policy")" = "$disabled" ]
+    provision 'work: false'
+    grep -qx 'enabled = true' "$policy"
+    run cmp -s "$home/original" "$policy"
+    [ "$status" -eq 1 ]
+}
+
+@test "ineligible Macs distinguish absent installs and preserve disabled files" {
+    for setting in "${ineligible[@]}"; do
+        provision "$setting"
+        [ ! -e "$dir" ]
+    done
+    make_stub berth <<'STUB'
+echo berth >> "$STUB_LOG"
+exit 1
+STUB
+    provision 'work: false'
+    grep -qx 'enabled = true' "$policy"
+    for setting in "${ineligible[@]}"; do
+        mv "$policy" "$home/prior"
+        provision "$setting"
+        [ "$(cat "$policy")" = "$disabled" ]
+        for state in "$disabled" "${disabled%$'\nmanaged = true'}"; do
+            seed "$state"
+            provision "$setting"
+            [ "$(cat "$policy")" = "$state" ]
+        done
+    done
+    [ ! -s "$STUB_LOG" ]
+}
+
+@test "standalone and invalid policy block activation and get private backups before revocation" {
+    for prior in "${active/managed = true/managed = false}" 'secret = "hidden"' 'bad [' \
+        "$active"$'\nenabled = true' "${active/$id/invalid}" "${active/1/true}"; do
+        seed "$prior"
+        run provision 'work: false'
+        assert_failure
+        [[ "$output" != *hidden* ]]
+        [ "$(cat "$policy")" = "$prior" ]
+        for setting in "${ineligible[@]}"; do
+            seed "$prior"
+            provision "$setting"
+            [ "$(cat "$policy")" = "$disabled" ]
+            local backups=("$dir"/config.toml.bak.*)
+            [ "${#backups[@]}" -eq 1 ]
+            [ "$(cat "${backups[0]}")" = "$prior" ]
+            [ -n "$(find "${backups[0]}" -user "$(id -un)" -perm 0600)" ]
+            mv "${backups[0]}" "$home/last"
+        done
+    done
+    seed "${disabled%$'\nmanaged = true'}"
+    run provision 'work: false'
+    assert_failure
+    [[ "$output" == *adopt* ]]
+}
+
+@test "activation stages private kit and policy, retirement preserves edits and task data" {
+    mkdir -p "$home/.local/state/berth/tasks"
+    touch "$home/.local/state/berth/tasks/task.json"
+    provision 'work: false'
+    for path in "$dir" "$dir/kit"; do
+        [ -n "$(find "$path" -type d -user "$(id -un)" -perm 0700)" ]
+    done
+    local marker="$dir/kit/.dotfiles-managed"
+    for path in "$marker" "$policy"; do
+        [ -n "$(find "$path" -user "$(id -un)" -perm 0600)" ]
+    done
+    touch "$dir/kit/extra"
+    provision 'work: true'
+    [ ! -e "$marker" ]
+    [ -f "$dir/kit/extra" ]
+    provision 'work: false'
+    echo edited >> "$marker"
+    provision 'work: true'
+    grep -q edited "$marker"
+    [ -f "$home/.local/state/berth/tasks/task.json" ]
+}
+
+@test "unsafe policy paths fail visibly in both directions without following links" {
+    seed "$active"
+    for path in "$policy" "$dir" "$home/.config"; do
+        mv "$path" "$home/target"
+        ln -s "$home/target" "$path"
+        for setting in 'work: false' 'work: true'; do
+            run provision "$setting"
+            assert_failure
+            if [[ $setting == 'work: true' ]]; then
+                [[ "$output" == *"may still be active"* ]]
+            fi
+            [ "$(cat "$policy")" = "$active" ]
+        done
+        unlink "$path"
+        mv "$home/target" "$path"
+    done
+    chmod 644 "$policy"
+    run provision 'work: false'
+    assert_failure
+    chmod 600 "$policy"
+    chmod 777 "$dir"
+    run provision 'work: true'
+    assert_failure
+}
+
+@test "a kit symlink blocks activation but cannot prevent revocation" {
+    seed "$disabled"
+    mkdir "$home/elsewhere"
+    ln -s "$home/elsewhere" "$dir/kit"
+    run provision 'work: false'
+    assert_failure
+    [ "$(cat "$policy")" = "$disabled" ]
+    seed "$active"
+    run provision 'work: true'
+    [ "$(cat "$policy")" = "$disabled" ]
+    [ -z "$(ls -A "$home/elsewhere")" ]
+}
+
+@test "Linux skips all prior policies, even with Berth installed" {
+    os=linux
+    provision 'work: false'
+    [ ! -e "$dir" ]
+    make_stub berth <<'STUB'
+echo berth >> "$STUB_LOG"
+STUB
+    for setting in 'work: false' 'work: true' 'email: old'; do
+        provision "$setting"
+        [ ! -e "$dir" ]
+    done
+    for state in "$active" "$disabled" "${active/managed = true/managed = false}" \
+        "${disabled%$'\nmanaged = true'}" 'malformed'; do
+        seed "$state"
+        for setting in 'work: true' 'work: false'; do
+            provision "$setting"
+            [ "$(cat "$policy")" = "$state" ]
+        done
+    done
+    [ ! -s "$STUB_LOG" ]
+}
+
+@test "managed policy is replaced atomically in both directions" {
+    for setting in "${ineligible[@]}"; do
+        seed "$active"
+        exec 8< "$policy"
+        provision "$setting"
+        [ "$(cat <&8)" = "$active" ]
+        [ "$(cat "$policy")" = "$disabled" ]
+        exec 8< "$policy"
+        provision 'work: false'
+        [ "$(cat <&8)" = "$disabled" ]
+        grep -qx 'enabled = true' "$policy"
+        exec 8<&-
+        run grep -q "$id" "$policy"
+        [ "$status" -eq 1 ]
+    done
+}
+
+@test "backup and candidate write failures leave the old policy intact" {
+    for prior in "$active" 'malformed'; do
+        seed "$prior"
+        printf 'data:\n  work: true\n' > "$config"
+        render run_before_00_berth
+        run bash -c 'ulimit -f 0; exec bash "$1"' _ "$BATS_TEST_TMPDIR/hook"
+        assert_failure
+        [[ "$output" == *"may still be active"* ]]
+        [ "$(cat "$policy")" = "$prior" ]
+    done
+}
+
+@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+    local src="$BATS_TEST_TMPDIR/src" scripts
+    scripts="$src/.chezmoiscripts/darwin"
+    mkdir -p "$scripts" "$src/scripts"
+    cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
+    for hook in "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl; do
+        { printf '{{ $_ := set .chezmoi "os" "darwin" }}'; cat "$hook"; } > "$scripts/${hook##*/}"
+    done
+    local apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
+    seed "$active"
+    printf 'data:\n  work: true\n' > "$config"
+    printf '#!/bin/sh\nexit 1\n' > "$scripts/run_onchange_before_10_homebrew.sh.tmpl"
+    run "${apply[@]}"
+    assert_failure
+    [ "$(cat "$policy")" = "$disabled" ]
+    mv "$scripts/run_onchange_before_10_homebrew.sh.tmpl" "$scripts/run_onchange_after_31_touch_id_alert.sh.tmpl"
+    "${cm[@]}" execute-template --init < "$REPO_ROOT/.chezmoi.yaml.tmpl" > "$config"
+    run "${apply[@]}"
+    assert_failure
+    [ "$(cat "$policy")" = "$disabled" ]
+    printf '#!/bin/sh\nexit 0\n' > "$scripts/run_onchange_after_31_touch_id_alert.sh.tmpl"
+    "${apply[@]}"
+    grep -qx 'enabled = true' "$policy"
+}
