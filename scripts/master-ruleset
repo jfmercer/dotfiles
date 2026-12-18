@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Compare or reconcile the repository's default branch ruleset."""
+
+import argparse
+import difflib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+REPO = "jfmercer/dotfiles"
+ROOT = f"repos/{REPO}"
+POLICY = Path(__file__).resolve().parents[1] / ".github/rulesets/master.json"
+GH = ["gh", "api", "--hostname", "github.com"]
+POLICY_FIELDS = {"name", "target", "conditions", "rules", "enforcement", "bypass_actors"}
+
+
+def get(endpoint, *options):
+    return json.loads(subprocess.check_output([*GH, endpoint, *options]))
+
+
+def validate(policy):
+    # Fail closed on extra rules (especially "update") and unexpected write fields.
+    simple = {"creation", "deletion", "non_fast_forward", "required_linear_history",
+              "required_signatures"}
+    rules = {rule["type"]: rule for rule in policy["rules"]}
+    if (set(policy) != POLICY_FIELDS
+            or policy["name"] != "master" or policy["target"] != "branch"
+            or policy["enforcement"] != "active" or policy["bypass_actors"] != []
+            or policy["conditions"] != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
+            or len(rules) != len(policy["rules"])
+            or set(rules) != simple | {"pull_request", "required_status_checks"}
+            or any(rules[name] != {"type": name} for name in simple)):
+        sys.exit("Invalid master ruleset or branch selection.")
+
+    parameters = {
+        "pull_request": {
+            "allowed_merge_methods": ["squash"],
+            "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": False,
+            "require_extra_approval_for_unattributed_changes": True,
+            "require_last_push_approval": False,
+            "required_approving_review_count": 0,
+            "required_review_thread_resolution": False,
+            "required_reviewers": [],
+        },
+        "required_status_checks": {
+            "do_not_enforce_on_create": False,
+            "required_status_checks": [],
+            "strict_required_status_checks_policy": False,
+        },
+    }
+    for name, params in parameters.items():
+        expected = {"type": name, "parameters": params}
+        # JSON distinguishes false and 0 even though Python considers them equal.
+        if json.dumps(rules[name], sort_keys=True) != json.dumps(expected, sort_keys=True):
+            sys.exit(f"Invalid master policy for {name}.")
+
+
+def normalized(data, hidden=False):
+    if data is None:
+        return []
+    fields = {key: data.get(key) for key in POLICY_FIELDS}
+    if hidden:
+        del fields["bypass_actors"]
+    fields["rules"] = sorted(fields["rules"] or [], key=lambda rule: rule["type"])
+    return json.dumps(fields, indent=2, sort_keys=True).splitlines(True)
+
+
+def compare(live, policy, applying):
+    hidden = live is not None and not isinstance(live.get("bypass_actors"), list)
+    if hidden:
+        if applying:
+            sys.exit("Refusing to overwrite hidden bypass actors.")
+        print("GitHub comparison excludes hidden bypass actors.", file=sys.stderr)
+    if applying and live["conditions"] != policy["conditions"]:
+        sys.exit("Refusing to change the ruleset's branch selection.")
+    diff = list(difflib.unified_diff(normalized(live, hidden), normalized(policy, hidden),
+                                     "GitHub", str(POLICY)))
+    sys.stdout.writelines(diff)
+    return not diff
+
+
+def read_ruleset(endpoint, ruleset_id):
+    live = get(endpoint)
+    if (live["id"] != ruleset_id or live["name"] != "master" or live["target"] != "branch"
+            or live["source_type"] != "Repository" or live["source"] != REPO):
+        sys.exit("Refusing an unexpected ruleset identity or target.")
+    return live
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["check", "apply"])
+    applying = parser.parse_args().command == "apply"
+    policy = json.loads(POLICY.read_text())
+    validate(policy)
+    repo = get(ROOT)
+    if repo["id"] != 37028324 or repo["full_name"] != REPO:
+        sys.exit("Refusing an unexpected repository.")
+    pages = get(f"{ROOT}/rulesets?includes_parents=false", "--paginate", "--slurp")
+    ids = [item["id"] for page in pages for item in page if item["name"] == "master"]
+    if not ids:
+        print("The master ruleset is missing.")
+        compare(None, policy, False)
+        return 1
+    if len(ids) != 1 or type(ids[0]) is not int or ids[0] <= 0:
+        sys.exit("Ambiguous or invalid master ruleset ID.")
+    pin = POLICY.with_suffix(".id")
+    if pin.exists():
+        if pin.read_text().strip() != str(ids[0]):
+            sys.exit("Refusing a different master ruleset ID.")
+    elif applying:
+        sys.exit("Refusing to apply without a reviewed master.id ruleset ID.")
+
+    endpoint = f"{ROOT}/rulesets/{ids[0]}"
+    live = read_ruleset(endpoint, ids[0])
+    if compare(live, policy, applying):
+        print("Visible rules match the reviewed policy.")
+        return 0
+    if not applying:
+        return 1
+
+    subprocess.run([*GH, endpoint, "--method", "PUT", "--input", "-", "--silent"],
+                   input=json.dumps(policy).encode(), check=True)
+    if not compare(read_ruleset(endpoint, ids[0]), policy, True):
+        sys.exit("Verification failed after applying the policy.")
+    print("Verified the master ruleset after applying.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"master-ruleset: {error}")

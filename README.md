@@ -150,6 +150,46 @@ Provides insert mode auto-completion for quotes, parentheses, brackets, etc.
 
 Apparently, `{{-` strips leading whitespace, `-}}` strips trailing whitespace, and both `{{` and `}}` do neither.
 
+## GitHub branch protection
+
+[The reviewed master ruleset](.github/rulesets/master.json) follows the default
+branch. It requires signed commits, linear history and squash-only PRs. It
+dismisses stale approvals, requires zero approvals and lists no required checks.
+It blocks creation, deletion and force pushes. Leave **Restrict updates** off
+and the bypass list empty so compliant PRs can merge.
+
+Run `scripts/master-ruleset check` with Python 3 and GitHub CLI authenticated
+to github.com. It reads jfmercer/dotfiles, prints a diff from GitHub to Git
+and exits nonzero on drift, a missing ruleset or an API error. Repository
+metadata read access is enough for the visible rules. GitHub can hide bypass
+actors from read-only callers. A warning means the comparison is partial.
+Use repository **Administration: write** for a complete check and for changes.
+See [GitHub's ruleset API](https://docs.github.com/en/rest/repos/rules).
+
+### Initial provisioning (FT-84)
+
+Keep classic protection active and back up its settings first. Verify that
+repository merge settings allow only squash merges. Confirm that the check
+reports a missing ruleset, then import the reviewed JSON once in Settings →
+Rules → Rulesets. Verify the repository, branch selection and numeric ID in
+GitHub. Commit that ID alone in `.github/rulesets/master.id`. Before retiring
+classic protection, check again with write access and verify ordinary and
+automated PRs can merge and direct pushes are blocked.
+
+### Reconciliation and rollback
+
+Review the diff and save the current ruleset export before running
+`scripts/master-ruleset apply`. This replaces the existing pinned ruleset,
+including visible bypass actors, and reads it back to verify the change.
+It never creates a ruleset or changes the branch selection. Resolve identity
+or targeting discrepancies manually before retrying. If verification fails,
+inspect GitHub before assuming the write failed.
+
+Reverting Git alone leaves GitHub unchanged. To restore a previous reviewed
+policy, check out its policy and validator, verify the same ruleset ID, review
+the diff and apply again. To undo the migration, restore and verify classic
+protection **before** disabling the ruleset, then restore prior merge settings.
+
 ## Credits
 
 I have borrowed heavily from the following:
