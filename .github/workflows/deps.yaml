@@ -36,6 +36,9 @@ env:
 
 jobs:
   check:
+    # Only trusted master code may handle signing and publication secrets.
+    if: github.ref == 'refs/heads/master'
+    environment: dependency-signing
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -203,7 +206,7 @@ jobs:
         env:
           # bump-deps only reads the API here -- latest releases, tags resolved
           # to commits, archives fetched to be checksummed -- so the job's own
-          # read-only token covers it. The PAT stays confined to the next step.
+          # read-only token covers it. The PAT stays confined to publication.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
@@ -231,8 +234,6 @@ jobs:
             exit 0
           fi
 
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           {
             echo 'Bump dependencies'
             echo
@@ -240,8 +241,23 @@ jobs:
             echo
             grep -E '^(stale|behind):' /tmp/report.txt
           } > /tmp/commit.txt
-          git commit --all --file /tmp/commit.txt
           echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the weekly commit
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          DEPS_SIGNING_KEY: ${{ secrets.DEPS_SIGNING_KEY }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          : "${DEPS_SIGNING_KEY:?Configure DEPS_SIGNING_KEY per docs/dependency-merge.md}"
+          key=$(mktemp "$RUNNER_TEMP/weekly.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPS_SIGNING_KEY" > "$key"
+          unset DEPS_SIGNING_KEY
+          git -c user.name="$OWNER" -c user.email="$OWNER_ID+$OWNER@users.noreply.github.com" \
+            -c gpg.format=ssh -c user.signingkey="$key" \
+            commit --all --gpg-sign --file /tmp/commit.txt
 
       - name: Push the branch and open the pull request
         if: steps.bump.outputs.changed == 'true'
@@ -284,7 +300,18 @@ jobs:
           # shellcheck disable=SC2016
           git config credential.helper \
             '!f() { echo username=x-access-token; echo "password=$DEPS_PR_TOKEN"; }; f'
+          [[ "$BUMP_BRANCH" == deps/bump-pins ]] || exit 1
           git push --force origin "HEAD:refs/heads/$BUMP_BRANCH"
+
+          # Check GitHub's trust decision for this exact commit before opening
+          # or editing a PR. A locally valid key may be unregistered or revoked.
+          sha=$(git rev-parse HEAD)
+          verification=$(scripts/retry.sh 5 gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '.commit.verification | [.verified,.reason] | @tsv')
+          echo "$sha verification: $verification"
+          if [[ "$verification" != $'true\tvalid' ]]; then
+            echo "::error::GitHub did not verify the dependency commit. See docs/dependency-merge.md."
+            exit 1
+          fi
 
           # shellcheck disable=SC2016
           {
