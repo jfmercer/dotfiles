@@ -166,6 +166,9 @@ actors from read-only callers. A warning means the comparison is partial.
 Use repository **Administration: write** for a complete check and for changes.
 See [GitHub's ruleset API](https://docs.github.com/en/rest/repos/rules).
 
+See [weekly dependency merge evidence and signing setup](docs/dependency-merge.md)
+before enabling the ruleset.
+
 ### Initial provisioning (FT-84)
 
 Keep classic protection active and back up its settings first. Verify that
