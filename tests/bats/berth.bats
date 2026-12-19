@@ -217,15 +217,22 @@ STUB
     done
 }
 
-@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
-    local src="$BATS_TEST_TMPDIR/src" scripts
+# Stage only the selected hooks and retain chezmoi state across applies.
+setup_darwin_apply() {
+    local hook
+    src="$BATS_TEST_TMPDIR/src"
     scripts="$src/.chezmoiscripts/darwin"
-    mkdir -p "$scripts" "$src/scripts"
-    cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
-    for hook in "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl; do
+    mkdir -p "$scripts"
+    for hook in "$@"; do
         { printf '{{ $_ := set .chezmoi "os" "darwin" }}'; cat "$hook"; } > "$scripts/${hook##*/}"
     done
-    local apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
+    apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
+}
+
+@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+    setup_darwin_apply "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl
+    mkdir "$src/scripts"
+    cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
     seed "$active"
     printf 'data:\n  work: true\n' > "$config"
     printf '#!/bin/sh\nexit 1\n' > "$scripts/run_onchange_before_10_homebrew.sh.tmpl"
@@ -243,12 +250,7 @@ STUB
 }
 
 @test "each personal Mac apply restores Docker clipboard preferences without a socket or restart" {
-    local src="$BATS_TEST_TMPDIR/src" hook scripts
-    scripts="$src/.chezmoiscripts/darwin"
-    mkdir -p "$scripts"
-    for hook in "$REPO_ROOT"/.chezmoiscripts/darwin/*_sbx_*.sh.tmpl; do
-        { printf '{{ $_ := set .chezmoi "os" "darwin" }}'; cat "$hook"; } > "$scripts/${hook##*/}"
-    done
+    setup_darwin_apply "$REPO_ROOT"/.chezmoiscripts/darwin/*_sbx_*.sh.tmpl
     make_stub sbx <<'STUB'
 echo "$*" >> "$STUB_LOG"
 case "$*" in
@@ -258,7 +260,6 @@ case "$*" in
 esac
 STUB
     printf 'data:\n  work: false\n' > "$config"
-    local apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
     echo false > "$STUB_BIN/clipboard.textCopy"
     echo false > "$STUB_BIN/clipboard.imagePaste"
     "${apply[@]}"
