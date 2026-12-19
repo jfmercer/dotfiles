@@ -51,6 +51,12 @@ On macOS, only a Boolean `work: false` in the generated chezmoi config
 qualifies. Noninteractive initialization defaults to false. Linux skips
 these steps entirely.
 
+On each personal Mac apply with `sbx` installed, chezmoi enables
+`clipboard.textCopy` for copying text to the Mac and `clipboard.imagePaste`
+for pasting screenshots into sandboxes. These global preferences are
+restored even when the 1Password agent is unavailable. The daemon is
+never restarted automatically.
+
 Personal Macs stage a private kit marker and publish a minimal managed
 `~/.config/berth/config.toml` at the end of apply. Routine applies retain
 the activation ID. If the file is malformed, repair it first. Standalone

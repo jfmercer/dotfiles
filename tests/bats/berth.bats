@@ -241,3 +241,54 @@ STUB
     "${apply[@]}"
     grep -qx 'enabled = true' "$policy"
 }
+
+@test "each personal Mac apply restores Docker clipboard preferences without a socket or restart" {
+    local src="$BATS_TEST_TMPDIR/src" hook scripts
+    scripts="$src/.chezmoiscripts/darwin"
+    mkdir -p "$scripts"
+    for hook in "$REPO_ROOT"/.chezmoiscripts/darwin/*_sbx_*.sh.tmpl; do
+        { printf '{{ $_ := set .chezmoi "os" "darwin" }}'; cat "$hook"; } > "$scripts/${hook##*/}"
+    done
+    make_stub sbx <<'STUB'
+echo "$*" >> "$STUB_LOG"
+case "$*" in
+    'settings get clipboard.textCopy'|'settings get clipboard.imagePaste') cat "$STUB_BIN/$3" ;;
+    'settings set clipboard.textCopy true'|'settings set clipboard.imagePaste true') echo true > "$STUB_BIN/$3" ;;
+    *) exit 1 ;;
+esac
+STUB
+    printf 'data:\n  work: false\n' > "$config"
+    local apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
+    echo false > "$STUB_BIN/clipboard.textCopy"
+    echo false > "$STUB_BIN/clipboard.imagePaste"
+    "${apply[@]}"
+    for setting in clipboard.textCopy clipboard.imagePaste; do
+        assert_equal "$(cat "$STUB_BIN/$setting")" true
+        echo false > "$STUB_BIN/$setting"
+        : > "$STUB_LOG"
+        "${apply[@]}"
+        assert_equal "$(cat "$STUB_BIN/$setting")" true
+        assert_equal "$(grep '^settings set ' "$STUB_LOG")" "settings set $setting true"
+    done
+}
+
+@test "Docker clipboard setup skips Linux and Macs without explicit personal classification" {
+    for setting in "${ineligible[@]}" 'work: false'; do
+        if [[ $setting == 'work: false' ]]; then os=linux; fi
+        printf 'data:\n  %s\n' "$setting" > "$config"
+        render run_after_26_sbx_clipboard
+        [ ! -s "$BATS_TEST_TMPDIR/hook" ]
+    done
+}
+
+@test "Docker clipboard setup skips an absent sbx" {
+    printf 'data:\n  work: false\n' > "$config"
+    mv "$STUB_BIN/sbx" "$STUB_BIN/unused"
+    # Redirect absolute Homebrew lookups away from any real installation.
+    local template="$REPO_ROOT/.chezmoiscripts/darwin/run_after_26_sbx_clipboard.sh.tmpl"
+    {
+        printf '{{ $_ := set .chezmoi "os" "darwin" }}'
+        sed "s|/opt/homebrew/bin|$home|g; s|/usr/local/bin|$home|g" "$template"
+    } | env PATH="$(only_stubs chezmoi)" "${cm[@]}" execute-template > "$BATS_TEST_TMPDIR/hook"
+    [ ! -s "$BATS_TEST_TMPDIR/hook" ]
+}

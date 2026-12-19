@@ -1,0 +1,14 @@
+{{- if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) -}}
+{{- with or (lookPath "sbx") (lookPath "/opt/homebrew/bin/sbx") (lookPath "/usr/local/bin/sbx") -}}
+#!/usr/bin/env bash
+set -eu
+
+sbx={{ . | shellQuote }}
+for setting in clipboard.textCopy clipboard.imagePaste; do
+    current=$("$sbx" settings get "$setting")
+    if [[ "$current" != true ]]; then
+        "$sbx" settings set "$setting" true
+    fi
+done
+{{- end -}}
+{{- end -}}
