@@ -64,6 +64,21 @@ files require explicit adoption. Automatic adoption is unavailable.
 Check ownership, remove unsafe links and use 0700 for Berth directories
 and 0600 for files if apply reports permission errors.
 
+### Adopt standalone Berth settings
+
+On a personal Mac, run the following from the dotfiles source directory.
+
+```sh
+python3 -I scripts/berth-policy.py adopt
+```
+
+Review the changes and type `yes` to continue. Adoption saves a private
+`config.toml.bak.*` beside the original, prepares the kit and enables
+managed policy even if Berth was disabled. It drops standalone SSH
+preferences and starts a fresh activation, so prior approvals expire.
+Any other response cancels. If adoption fails, the original policy stays
+in place. After adoption, rerun `chezmoi apply` to finish setup.
+
 ### Retire a personal Mac
 
 1. Recover uncommitted work and export anything you need while you still
