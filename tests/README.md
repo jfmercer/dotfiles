@@ -18,6 +18,7 @@ cd tests/python && python3 -m unittest # one runner, verbose
 | `herdr_reload_all.bats` | `jq` |
 | `master_ruleset.bats` | Python 3 and `jq` (GitHub CLI is stubbed) |
 | `templates.bats` | `chezmoi` |
+| `sbx_ssh.bats` | `chezmoi` and Python 3 (Docker Sandboxes is stubbed) |
 | `test_bump_deps.py` | python3 only — no pip, no `gh`, no network |
 
 Missing `jq`, `zsh` or `chezmoi` makes the affected tests **skip**, not fail, so
@@ -59,6 +60,9 @@ the code where a bug is either invisible or dangerous:
   second — so the branch stays an ancestor and the fixture silently tests the
   wrong path. `rebase_merge` moves master on first, which is also what really
   happens while a PR is open.
+- **`sbx_ssh.bats`** runs repeated applies against a disposable home to check
+  late 1Password socket availability, custom socket reporting and the absence
+  of automatic Docker restarts.
 - **`templates.bats`** — the traps AGENTS.md documents, several of which have
   already bitten: a bare `#` in `.chezmoi.yaml.tmpl` swallowing the next key, and
   `dot_gitconfig.tmpl` needing `get . "work"` rather than `.work` (a machine

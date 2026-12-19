@@ -315,18 +315,16 @@ with open(sys.argv[1], "rb") as f:
 printf '%s\n' "$@" >> "$STUB_LOG"
 if [[ $2 == get ]]; then printf '%s\n' "${CURRENT_SOCKET:-}"; fi
 STUB
-    local tmpl="$REPO_ROOT/.chezmoiscripts/darwin/run_onchange_after_27_sbx_ssh.sh.tmpl"
+    local tmpl="$REPO_ROOT/.chezmoiscripts/darwin/run_after_27_sbx_ssh.sh.tmpl"
     local config="$BATS_TEST_TMPDIR/config.yaml"
-    local dir="$BATS_TEST_TMPDIR/Library/Group Containers/2BUA8C4S2C.com.1password/t"
+    local socket
     CM+=(--destination "$BATS_TEST_TMPDIR")
     write_config "$config" 'work: false'
     run render_with "$config" "$tmpl"
     assert_success
     [ -z "$output" ]
 
-    # Bind from inside the directory to stay under the Unix socket path limit.
-    mkdir -p "$dir"
-    (cd "$dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("agent.sock")')
+    socket=$(make_1password_socket "$BATS_TEST_TMPDIR")
     for setting in 'work: true' 'work: "false"' 'work: 0' 'email: "legacy@example.com"'; do
         write_config "$config" "$setting"
         run render_with "$config" "$tmpl"
@@ -347,7 +345,7 @@ STUB
     [ "$(cat "$STUB_LOG")" = "$get" ]
     : > "$STUB_LOG"
     bash -c "$output"
-    [ "$(cat "$STUB_LOG")" = "$get"$'\nsettings\nset\nssh.agentSocketPath\n'"$dir/agent.sock" ]
+    [ "$(cat "$STUB_LOG")" = "$get"$'\nsettings\nset\nssh.agentSocketPath\n'"$socket" ]
 }
 
 @test "Touch ID alerts require both a personal Mac and local opt-in" {

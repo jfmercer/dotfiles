@@ -13,6 +13,8 @@ current=$("$sbx" settings get ssh.agentSocketPath)
 if [[ -z "$current" ]]; then
     "$sbx" settings set ssh.agentSocketPath "$socket"
     echo "Run 'sbx daemon restart' when ready to use 1Password in existing sandboxes." >&2
+elif [[ "$current" != "$socket" ]]; then
+    printf "Keeping custom sbx ssh.agentSocketPath: %s (1Password uses %s)\n" "$current" "$socket" >&2
 fi
 {{- end -}}
 {{- end -}}

@@ -88,16 +88,18 @@ and 0600 for files if apply reports permission errors.
 
 On Macs with `work: false`, run `chezmoi apply` with `sbx` installed and the
 1Password SSH agent running. If `ssh.agentSocketPath` is empty, chezmoi sets
-it to the 1Password socket for all local Docker Sandboxes. It leaves your
-shell's `SSH_AUTH_SOCK` and Docker's forwarding toggle alone.
+it to the 1Password socket for all local Docker Sandboxes. Each apply reports
+and preserves any other configured socket. It leaves your shell's
+`SSH_AUTH_SOCK`, Docker's forwarding toggle and running sessions alone.
 
-When you can interrupt existing sessions, run `sbx daemon restart`. Check
-the identities inside a sandbox with `ssh-add -l`. Sandbox processes can
-request signatures, so choose **Per key, per request** in 1Password's SSH
-agent settings if you want to approve each use.
+If the socket changed, run `sbx daemon restart` when you can interrupt
+existing sessions. Check identities inside a sandbox with `ssh-add -l`.
+Sandbox processes can request signatures, so choose **Per key, per request**
+in 1Password's SSH agent settings if you want to approve each use.
 
-To revert, run `sbx settings unset ssh.agentSocketPath` and restart the daemon.
-This restores Docker's default client agent selection. To disable forwarding
+To restore Docker's default client agent selection, run
+`sbx settings unset ssh.agentSocketPath` and restart the daemon. The next
+eligible apply will fill the empty setting again. To disable forwarding
 entirely, use `sbx settings set ssh.agentForwardingEnabled false`.
 
 ## Troubleshooting
