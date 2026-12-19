@@ -13,7 +13,8 @@ setup() {
     ineligible=('work: true' 'work: "false"' 'work: 0' 'email: old')
     id=550e8400-e29b-41d4-a716-446655440000
     active=$'schema_version = 1\nenabled = true\nmanaged = true\nactivation_id = "'"$id"'"'
-    disabled=$'schema_version = 1\nenabled = false\nmanaged = true'
+    standalone_disabled=$'schema_version = 1\nenabled = false'
+    disabled="$standalone_disabled"$'\nmanaged = true'
     make_stub sbx <<'STUB'
 echo sbx >> "$STUB_LOG"
 exit 1
@@ -72,7 +73,7 @@ STUB
         mv "$policy" "$home/prior"
         provision "$setting"
         [ "$(cat "$policy")" = "$disabled" ]
-        for state in "$disabled" "${disabled%$'\nmanaged = true'}"; do
+        for state in "$disabled" "$standalone_disabled"; do
             seed "$state"
             provision "$setting"
             [ "$(cat "$policy")" = "$state" ]
@@ -100,7 +101,7 @@ STUB
             mv "${backups[0]}" "$home/last"
         done
     done
-    seed "${disabled%$'\nmanaged = true'}"
+    seed "$standalone_disabled"
     run provision 'work: false'
     assert_failure
     [[ "$output" == *adopt* ]]
@@ -178,7 +179,7 @@ STUB
         [ ! -e "$dir" ]
     done
     for state in "$active" "$disabled" "${active/managed = true/managed = false}" \
-        "${disabled%$'\nmanaged = true'}" 'malformed'; do
+        "$standalone_disabled" 'malformed'; do
         seed "$state"
         for setting in 'work: true' 'work: false'; do
             provision "$setting"
@@ -300,7 +301,10 @@ adopt() {
     make_stub chezmoi <<'STUB'
 if [[ $1 == execute-template ]]; then
     { printf '{{ $_ := set .chezmoi "os" "%s" }}' "$ADOPT_OS"; cat; } |
-        "$REAL_CHEZMOI" -c "$ADOPT_CONFIG" -S "$REPO_ROOT" -D "$HOME" execute-template
+        "$REAL_CHEZMOI" -c "$ADOPT_CONFIG" -S "$REPO_ROOT" -D "$HOME" execute-template || exit 1
+    if [[ ${SWITCH_TO_WORK:-} == yes ]]; then
+        printf 'data:\n  work: true\n' > "$ADOPT_CONFIG"
+    fi
 else
     exec "$REAL_CHEZMOI" "$@"
 fi
@@ -343,7 +347,7 @@ STUB
         assert_failure
         [ "$(cat "$policy")" = "$prior" ]
     done
-    seed "${disabled%$'\nmanaged = true'}"
+    seed "$standalone_disabled"
     for setting in "${ineligible[@]}"; do
         run adopt "$setting" <<<yes
         assert_failure
@@ -360,7 +364,7 @@ STUB
 }
 
 @test "declining adoption or closing input leaves standalone settings untouched" {
-    seed "${disabled%$'\nmanaged = true'}"
+    seed "$standalone_disabled"
     cp "$policy" "$home/original"
     for answer in no y ''; do
         run adopt <<<"$answer"
@@ -387,7 +391,7 @@ STUB
 }
 
 @test "a failed adoption backup blocks activation before kit preparation" {
-    seed "${disabled%$'\nmanaged = true'}"
+    seed "$standalone_disabled"
     cp "$policy" "$home/original"
     make_stub chezmoi <<'STUB'
 if [[ $1 == execute-template ]]; then
@@ -402,4 +406,15 @@ STUB
     assert_output_contains "Type yes"
     cmp "$policy" "$home/original"
     [ ! -e "$dir/kit" ]
+}
+
+@test "switching to work mode during adoption prevents activation even after confirmation" {
+    seed "$standalone_disabled"
+    export SWITCH_TO_WORK=yes
+    run adopt <<<yes
+    assert_failure
+    assert_output_contains "Type yes"
+    assert_output_contains "personal Mac"
+    [ "$(cat "$policy")" = "$standalone_disabled" ]
+    [ "$(ls -A "$dir")" = config.toml ]
 }

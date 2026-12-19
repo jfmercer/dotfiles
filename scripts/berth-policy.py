@@ -173,6 +173,14 @@ def backup_policy(policy, old):
     print(f"Berth policy backed up to {backup}", file=sys.stderr)
 
 
+def require_personal_mac():
+    eligible = subprocess.check_output(
+        ["chezmoi", "execute-template"],
+        input=b'{{ and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}')
+    if eligible != b"true":
+        raise ValueError("adoption requires a personal Mac with Boolean work: false")
+
+
 def confirm_adoption(policy, previous):
     print(f"Replace {policy} with managed settings and prepare the personal kit.")
     print("Berth will be enabled with a fresh activation ID. Prior approvals will expire.")
@@ -205,6 +213,8 @@ def provision(home, action, chezmoi):
             if not previous or previous.get("managed"):
                 raise ValueError("adoption requires a standalone config.toml")
             confirm_adoption(policy, previous)
+            # Classification can change while the prompt is open.
+            require_personal_mac()
             backup_policy(policy, old)
             identifier = uuid.uuid4()
         elif previous and not previous.get("managed"):
@@ -243,11 +253,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         if args.action == "adopt":
-            eligible = subprocess.check_output(
-                ["chezmoi", "execute-template"],
-                input=b'{{ and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}')
-            if eligible != b"true":
-                raise ValueError("adoption requires a personal Mac with Boolean work: false")
+            require_personal_mac()
             provision(Path.home(), args.action, "chezmoi")
         else:
             provision(args.home, args.action, args.chezmoi)
