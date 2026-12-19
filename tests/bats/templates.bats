@@ -315,7 +315,7 @@ with open(sys.argv[1], "rb") as f:
 printf '%s\n' "$@" >> "$STUB_LOG"
 if [[ $2 == get ]]; then printf '%s\n' "${CURRENT_SOCKET:-}"; fi
 STUB
-    local tmpl="$REPO_ROOT/.chezmoiscripts/darwin/run_onchange_after_27_sbx_ssh.sh.tmpl"
+    local tmpl="$REPO_ROOT/.chezmoiscripts/darwin/run_after_27_sbx_ssh.sh.tmpl"
     local config="$BATS_TEST_TMPDIR/config.yaml"
     local dir="$BATS_TEST_TMPDIR/Library/Group Containers/2BUA8C4S2C.com.1password/t"
     CM+=(--destination "$BATS_TEST_TMPDIR")
