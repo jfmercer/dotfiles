@@ -231,13 +231,17 @@ setup_darwin_apply() {
     apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
 }
 
-@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+setup_berth_apply() {
     setup_darwin_apply "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl
     cp "$REPO_ROOT/.chezmoidata.yaml" "$src/"
     mkdir -p "$src/scripts" "$src/.agents/skills"
     cp -R "$REPO_ROOT/scripts/berth-kit" "$src/scripts/"
     cp -R "$REPO_ROOT/.agents/skills/tdd" "$src/.agents/skills/"
     cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
+}
+
+@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+    setup_berth_apply
     seed "$active"
     printf 'data:\n  work: true\n' > "$config"
     printf '#!/bin/sh\nexit 1\n' > "$scripts/run_onchange_before_10_homebrew.sh.tmpl"
@@ -506,4 +510,65 @@ STUB
     provision 'work: true'
     assert_equal "$(cat "$dir/kit/AGENTS.md")" mine
     [ ! -e "$dir/kit/skills" ]
+}
+
+@test "a selected skill cannot escape the source through a linked directory" {
+    setup_berth_apply
+    mv "$src/.agents/skills/tdd" "$home/outside"
+    ln -s "$home/outside" "$src/.agents/skills/tdd"
+    printf 'data:\n  work: false\n  email: dev@example.org\n' > "$config"
+    run "${apply[@]}"
+    assert_failure
+    [[ "$output" == *"unsafe kit source"* ]]
+    [ ! -e "$policy" ]
+}
+
+@test "managed reapply preserves an existing personal workspace preference" {
+    seed "$active"$'\n[workspace]\ndirectory = "packages/api"'
+    provision 'work: false'
+    grep -Fx '[workspace]' "$policy"
+    grep -Fx 'directory = "packages/api"' "$policy"
+}
+
+@test "another policy writer blocks publication without changing the kit" {
+    seed "$disabled"
+    printf 'data:\n  work: false\n  email: dev@example.org\n' > "$config"
+    render run_after_99_berth
+    run python3 - "$dir" "$BATS_TEST_TMPDIR/hook" <<'PY'
+import fcntl, os, subprocess, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(fd, fcntl.LOCK_EX)
+sys.exit(subprocess.run(["bash", sys.argv[2]], timeout=5).returncode)
+PY
+    assert_failure
+    [[ "$output" == *"lock"* ]]
+    [ "$(cat "$policy")" = "$disabled" ]
+    [ ! -e "$dir/kit" ]
+}
+
+@test "failed final policy replacement rolls back a changed kit and its manifest" {
+    provision 'work: false'
+    cp -R "$dir" "$home/prior"
+    mv "$STUB_BIN/python3" "$STUB_BIN/real-python3"
+    export POLICY="$policy"
+    # Simulate a filesystem failure at the public policy path after the
+    # refreshed Git identity has reached disk.
+    make_stub python3 <<'STUB'
+shift # -I
+exec "$STUB_BIN/real-python3" -I - "$@" <<'PY'
+import os, pathlib, runpy, sys
+policy = pathlib.Path(os.environ["POLICY"])
+def fail_publish(event, args):
+    if event == "os.rename" and args[1] == str(policy):
+        if "new@example.org" in (policy.parent / "kit/gitconfig").read_text():
+            raise OSError("simulated policy write failure")
+sys.addaudithook(fail_publish)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+STUB
+    run provision $'work: false\n  email: new@example.org\n  signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'
+    assert_failure
+    [[ "$output" == *"simulated policy write failure"* ]]
+    diff -r "$home/prior" "$dir"
 }

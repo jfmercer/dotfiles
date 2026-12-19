@@ -4,17 +4,18 @@
 import argparse
 import base64
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
+import re
 import shutil
-import unicodedata
 import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import uuid
 
 DISABLED = b"schema_version = 1\nenabled = false\nmanaged = true\n"
@@ -152,7 +153,7 @@ def personal_files(name, email, key):
             files[name_in_kit] = f"{email} {key}\n".encode()
             continue
         source = root / (".agents" if name_in_kit in SKILL else "scripts/berth-kit") / name_in_kit
-        if not source.is_file() or source.is_symlink() or not source.stat().st_size:
+        if source.resolve() != source or not source.is_file() or not source.stat().st_size:
             raise ValueError(f"missing or unsafe kit source {source}")
         files[name_in_kit] = source.read_bytes()
     files["gitconfig"] = files["gitconfig"].decode().format(name=name, email=email, key=key).encode()
@@ -165,8 +166,7 @@ def ensure_directory(path):
         raise ValueError(f"directory disappeared at {path}")
 
 
-def manifest(files):
-    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+def encode_manifest(hashes):
     return (json.dumps(hashes, sort_keys=True) + "\n").encode()
 
 
@@ -178,7 +178,7 @@ def ownership(marker):
         if (isinstance(hashes, dict) and hashes.keys() == set(FILES)
                 and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
                         for v in hashes.values())
-                and marker == (json.dumps(hashes, sort_keys=True) + "\n").encode()):
+                and marker == encode_manifest(hashes)):
             return hashes
     except ValueError:
         pass
@@ -213,7 +213,10 @@ def kit_changes(kit, files):
         target = files[name] if activate else None
         if current != target:
             changes[path] = (current, target)
-    target = manifest(files) if activate else None
+    target = None
+    if activate:
+        target = encode_manifest({name: hashlib.sha256(data).hexdigest()
+                                  for name, data in files.items()})
     if previous != target:
         changes[marker] = (previous, target)
     return changes
@@ -313,7 +316,6 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
     activate = action != "revoke"
     adopt = action == "adopt"
     directory = home / ".config/berth"
-    policy = directory / "config.toml"
     for path in (directory.parent, directory):
         if not checked(path, directory=True):
             if adopt:
@@ -321,23 +323,46 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
             if not activate and not installed(home):
                 return
             ensure_directory(path)
+    confirmed = None
+    if adopt:
+        policy = directory / "config.toml"
+        confirmed = read(policy)
+        previous = validated(confirmed, chezmoi) if confirmed is not None else None
+        if not previous or previous.get("managed"):
+            raise ValueError("adoption requires a standalone config.toml")
+        confirm_adoption(policy)
+        # Classification can change while the prompt is open.
+        profile = subprocess.check_output(
+            ["chezmoi", "execute-template"],
+            input=b'{{ if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}'
+                  b'{{ list .signing_key .git_name .email | toJson }}{{ end }}')
+        if not profile:
+            raise ValueError("adoption requires a personal Mac with Boolean work: false")
+        key, name, email = json.loads(profile)
+    # Berth writers lock the directory because publication replaces the file.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Berth policy is locked by another writer") from None
+        if not checked(directory, directory=True) or not os.path.samestat(os.fstat(fd), directory.stat()):
+            raise ValueError("Berth directory changed during apply")
+        reconcile(home, directory, activate, chezmoi, confirmed=confirmed, key=key, name=name, email=email)
+    finally:
+        os.close(fd)
+
+
+def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email):
+    policy = directory / "config.toml"
     old = read(policy)
     previous = validated(old, chezmoi) if old is not None else None
     if activate:
         if old is not None and not previous:
             raise ValueError("repair malformed config.toml before applying")
-        if adopt:
-            if not previous or previous.get("managed"):
-                raise ValueError("adoption requires a standalone config.toml")
-            confirm_adoption(policy)
-            # Classification can change while the prompt is open.
-            profile = subprocess.check_output(
-                ["chezmoi", "execute-template"],
-                input=b'{{ if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}'
-                      b'{{ list .signing_key .git_name .email | toJson }}{{ end }}')
-            if not profile:
-                raise ValueError("adoption requires a personal Mac with Boolean work: false")
-            key, name, email = json.loads(profile)
+        if confirmed is not None:
+            if old != confirmed:
+                raise ValueError("policy changed during adoption")
             backup_policy(policy, old)
             identifier = uuid.uuid4()
         elif previous and not previous.get("managed"):
@@ -350,7 +375,11 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
                 f'activation_id = "{identifier}"\n'
                 f'\n[signing]\nrequired = true\npublic_key = "{key}"\n'
                 '[ssh]\nforward_agent = true\n').encode()
-        publish(policy, old, data, personal_files(name, email, key), chezmoi)
+        if previous and "workspace" in previous:
+            workspace = json.dumps(previous["workspace"]["directory"], ensure_ascii=False)
+            data += f'\n[workspace]\ndirectory = {workspace}\n'.encode()
+        files = personal_files(name=name, email=email, key=key)
+        publish(policy, old, data, files, chezmoi)
         return
 
     # Leave valid disabled files byte-for-byte intact, including standalone ones.
