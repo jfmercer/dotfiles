@@ -110,3 +110,11 @@ assert_equal() {
         return 1
     fi
 }
+
+# Bind by basename to stay below the Unix socket path limit on macOS.
+make_1password_socket() {
+    local dir="$1/Library/Group Containers/2BUA8C4S2C.com.1password/t"
+    mkdir -p "$dir" || return 1
+    (cd "$dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("agent.sock")') || return 1
+    printf '%s\n' "$dir/agent.sock"
+}

@@ -4,11 +4,11 @@ load helpers/stub.bash
 setup() {
     command -v chezmoi >/dev/null || skip "chezmoi not installed"
     setup_sandbox
-    local src="$BATS_TEST_TMPDIR/src" home="$BATS_TEST_TMPDIR/home"
+    local src="$BATS_TEST_TMPDIR/src"
+    home="$BATS_TEST_TMPDIR/home"
     local config="$BATS_TEST_TMPDIR/config.yaml"
     local hook="$REPO_ROOT/.chezmoiscripts/darwin/run_after_27_sbx_ssh.sh.tmpl"
-    socket_dir="$home/Library/Group Containers/2BUA8C4S2C.com.1password/t"
-    mkdir -p "$src/.chezmoiscripts" "$socket_dir"
+    mkdir -p "$src/.chezmoiscripts"
     # Exercise chezmoi's real script scheduling on both CI platforms.
     { echo '{{ $_ := set .chezmoi "os" "darwin" -}}'; cat "$hook"; } > "$src/.chezmoiscripts/${hook##*/}"
     printf 'data:\n  work: false\n' > "$config"
@@ -29,12 +29,12 @@ STUB
     "${apply[@]}"
     [ ! -s "$STUB_LOG" ]
 
-    # Bind by basename to stay below the Unix socket path limit.
-    (cd "$socket_dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("agent.sock")')
+    local socket
+    socket=$(make_1password_socket "$home")
     run "${apply[@]}"
     assert_success
-    [ "$(cat "$SOCKET_SETTING")" = "$socket_dir/agent.sock" ]
-    [ "$(stub_calls)" = $'settings get ssh.agentSocketPath\nsettings set ssh.agentSocketPath '"$socket_dir/agent.sock" ]
+    [ "$(cat "$SOCKET_SETTING")" = "$socket" ]
+    [ "$(stub_calls)" = $'settings get ssh.agentSocketPath\nsettings set ssh.agentSocketPath '"$socket" ]
     [[ "$output" == *"sbx daemon restart"* ]]
 
     : > "$STUB_LOG"
