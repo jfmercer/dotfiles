@@ -29,6 +29,7 @@ render() {
 
 provision() {
     local hook
+    if [[ $1 == "work: false" ]]; then set -- "$1"$'\n  email: dev@example.org'; fi
     printf 'data:\n  %s\n' "$1" > "$config"
     for hook in run_before_00_berth run_after_99_berth; do
         render "$hook" || return 1
@@ -230,10 +231,17 @@ setup_darwin_apply() {
     apply=(chezmoi -c "$config" -S "$src" -D "$home" --persistent-state "$home/state" apply)
 }
 
-@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+setup_berth_apply() {
     setup_darwin_apply "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl
-    mkdir "$src/scripts"
+    cp "$REPO_ROOT/.chezmoidata.yaml" "$src/"
+    mkdir -p "$src/scripts" "$src/.agents/skills"
+    cp -R "$REPO_ROOT/scripts/berth-kit" "$src/scripts/"
+    cp -R "$REPO_ROOT/.agents/skills/tdd" "$src/.agents/skills/"
     cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
+}
+
+@test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
+    setup_berth_apply
     seed "$active"
     printf 'data:\n  work: true\n' > "$config"
     printf '#!/bin/sh\nexit 1\n' > "$scripts/run_onchange_before_10_homebrew.sh.tmpl"
@@ -296,7 +304,8 @@ STUB
 }
 
 adopt() {
-    printf 'data:\n  %s\n' "${1-work: false}" > "$config"
+    if [[ ${1-work: false} == "work: false" ]]; then set -- $'work: false\n  email: dev@example.org'; fi
+    printf 'data:\n  %s\n' "$1" > "$config"
     export REAL_CHEZMOI="${cm[0]}" ADOPT_CONFIG="$config" ADOPT_OS="$os"
     make_stub chezmoi <<'STUB'
 if [[ $1 == execute-template ]]; then
@@ -328,7 +337,9 @@ STUB
     grep -qx 'managed = true' "$policy"
     grep -qx 'enabled = true' "$policy"
     grep -Eq '^activation_id = "[a-f0-9-]{36}"$' "$policy"
-    run grep -Eq "$id|forward_agent" "$policy"
+    grep -qx 'forward_agent = true' "$policy"
+    grep -qx 'required = true' "$policy"
+    run grep -F "$id" "$policy"
     [ "$status" -eq 1 ]
     [ -f "$dir/kit/.dotfiles-managed" ]
     cp "$policy" "$home/adopted"
@@ -395,7 +406,11 @@ STUB
     cp "$policy" "$home/original"
     make_stub chezmoi <<'STUB'
 if [[ $1 == execute-template ]]; then
-    printf true
+    if [[ $(cat) == *signing_key* ]]; then
+        printf '["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f","Test","dev@example.org"]'
+    else
+        printf true
+    fi
 else
     exec "$REAL_CHEZMOI" "$@"
 fi
@@ -417,4 +432,143 @@ STUB
     assert_output_contains "personal Mac"
     [ "$(cat "$policy")" = "$standalone_disabled" ]
     [ "$(ls -A "$dir")" = config.toml ]
+}
+
+@test "offline personal policy requires the shared signing key and explicit forwarding" {
+    seed "$active"
+    provision 'work: false'
+    key=$("${cm[@]}" execute-template '{{ .signing_key }}')
+    grep -Fx "activation_id = \"$id\"" "$policy"
+    grep -Fx '[signing]' "$policy"
+    grep -Fx 'required = true' "$policy"
+    grep -Fx "public_key = \"$key\"" "$policy"
+    grep -Fx '[ssh]' "$policy"
+    grep -Fx 'forward_agent = true' "$policy"
+    [ ! -s "$STUB_LOG" ]
+}
+
+@test "personal kit selects portable Git, Zsh, instructions and the TDD skill" {
+    provision 'work: false'
+    kit="$dir/kit"
+    key=$("${cm[@]}" execute-template '{{ .signing_key }}')
+    gitcfg=(git config --file "$kit/gitconfig")
+    assert_equal "$("${gitcfg[@]}" user.name)" "John F. Mercer"
+    assert_equal "$("${gitcfg[@]}" user.email)" dev@example.org
+    assert_equal "$("${gitcfg[@]}" user.signingkey)" "$key"
+    assert_equal "$(cat "$kit/allowed_signers")" "dev@example.org $key"
+    assert_equal "$("${gitcfg[@]}" merge.conflictStyle)" zdiff3
+    run "${gitcfg[@]}" --get-regexp '^(include|credential|gpg.ssh.program)'
+    [ "$status" -eq 1 ]
+    grep -F 'bindkey -v' "$kit/aliases.zsh"
+    [ -s "$kit/AGENTS.md" ]
+    cmp "$REPO_ROOT/.agents/skills/tdd/SKILL.md" "$kit/skills/tdd/SKILL.md"
+    [ ! -e "$kit/skills/pr" ]
+    [ -z "$(find "$kit" -type f ! -perm 0600)" ]
+    [ ! -s "$STUB_LOG" ]
+}
+
+@test "a modified kit file blocks refresh before any changes and survives retirement" {
+    provision 'work: false'
+    cp "$policy" "$home/prior"
+    cp "$dir/kit/allowed_signers" "$home/signers"
+    echo custom >> "$dir/kit/gitconfig"
+    run provision $'work: false\n  email: new@example.org'
+    assert_failure
+    cmp "$policy" "$home/prior"
+    cmp "$dir/kit/allowed_signers" "$home/signers"
+    provision 'work: true'
+    grep -qx custom "$dir/kit/gitconfig"
+    [ ! -e "$dir/kit/allowed_signers" ]
+    [ ! -e "$dir/kit/skills" ]
+    [ "$(cat "$policy")" = "$disabled" ]
+}
+
+@test "personal refresh updates identity under the same ID and rejects invalid inputs" {
+    provision 'work: false'
+    cp "$policy" "$home/prior"
+    run provision $'work: false\n  email: "*"'
+    assert_failure
+    run provision $'work: false\n  email: dev@example.org\n  signing_key: ssh-ed25519 bad'
+    assert_failure
+    cmp "$policy" "$home/prior"
+    grep -q '^dev@example.org ' "$dir/kit/allowed_signers"
+    provision $'work: false\n  email: new@example.org'
+    cmp "$policy" "$home/prior"
+    grep -q '^new@example.org ' "$dir/kit/allowed_signers"
+    assert_equal "$(git config --file "$dir/kit/gitconfig" user.email)" new@example.org
+}
+
+@test "an unmanaged name collision is never adopted or deleted" {
+    mkdir -p -m 700 "$dir/kit"
+    chmod 700 "$dir"
+    echo mine > "$dir/kit/AGENTS.md"
+    chmod 600 "$dir/kit/AGENTS.md"
+    run provision 'work: false'
+    assert_failure
+    [ ! -e "$policy" ]
+    [ ! -e "$dir/kit/gitconfig" ]
+    provision 'work: true'
+    assert_equal "$(cat "$dir/kit/AGENTS.md")" mine
+    [ ! -e "$dir/kit/skills" ]
+}
+
+@test "a selected skill cannot escape the source through a linked directory" {
+    setup_berth_apply
+    mv "$src/.agents/skills/tdd" "$home/outside"
+    ln -s "$home/outside" "$src/.agents/skills/tdd"
+    printf 'data:\n  work: false\n  email: dev@example.org\n' > "$config"
+    run "${apply[@]}"
+    assert_failure
+    [[ "$output" == *"unsafe kit source"* ]]
+    [ ! -e "$policy" ]
+}
+
+@test "managed reapply preserves an existing personal workspace preference" {
+    seed "$active"$'\n[workspace]\ndirectory = "packages/api"'
+    provision 'work: false'
+    grep -Fx '[workspace]' "$policy"
+    grep -Fx 'directory = "packages/api"' "$policy"
+}
+
+@test "another policy writer blocks publication without changing the kit" {
+    seed "$disabled"
+    printf 'data:\n  work: false\n  email: dev@example.org\n' > "$config"
+    render run_after_99_berth
+    run python3 - "$dir" "$BATS_TEST_TMPDIR/hook" <<'PY'
+import fcntl, os, subprocess, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(fd, fcntl.LOCK_EX)
+sys.exit(subprocess.run(["bash", sys.argv[2]], timeout=5).returncode)
+PY
+    assert_failure
+    [[ "$output" == *"lock"* ]]
+    [ "$(cat "$policy")" = "$disabled" ]
+    [ ! -e "$dir/kit" ]
+}
+
+@test "failed final policy replacement rolls back a changed kit and its manifest" {
+    provision 'work: false'
+    cp -R "$dir" "$home/prior"
+    mv "$STUB_BIN/python3" "$STUB_BIN/real-python3"
+    export POLICY="$policy"
+    # Simulate a filesystem failure at the public policy path after the
+    # refreshed Git identity has reached disk.
+    make_stub python3 <<'STUB'
+shift # -I
+exec "$STUB_BIN/real-python3" -I - "$@" <<'PY'
+import os, pathlib, runpy, sys
+policy = pathlib.Path(os.environ["POLICY"])
+def fail_publish(event, args):
+    if event == "os.rename" and args[1] == str(policy):
+        if "new@example.org" in (policy.parent / "kit/gitconfig").read_text():
+            raise OSError("simulated policy write failure")
+sys.addaudithook(fail_publish)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+STUB
+    run provision $'work: false\n  email: new@example.org\n  signing_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'
+    assert_failure
+    [[ "$output" == *"simulated policy write failure"* ]]
+    diff -r "$home/prior" "$dir"
 }

@@ -57,9 +57,25 @@ for pasting screenshots into sandboxes. These global preferences are
 restored even when the 1Password agent is unavailable. The daemon is
 never restarted automatically.
 
-Personal Macs stage a private kit marker and publish a minimal managed
-`~/.config/berth/config.toml` at the end of apply. Routine applies retain
-the activation ID. If the file is malformed, repair it first. Standalone
+At the end of a personal Mac apply, chezmoi stages a private kit under
+`~/.config/berth/kit/` before publishing `~/.config/berth/config.toml`.
+The policy explicitly permits SSH agent forwarding and requires signing
+with the shared public `signing_key`. Berth versions without signing support
+may block launch. Routine applies retain the activation ID.
+
+The current [Berth schema](https://github.com/jfmercer/berth/blob/master/docs/configuration.md)
+accepts signing and forwarding. Git identity and preferences live in the
+kit's `gitconfig`, with matching `allowed_signers` for the guest's
+`~/.config/git/allowed_signers`. The kit also includes `aliases.zsh`,
+portable `AGENTS.md` instructions and the TDD skill. Applying stages these
+files locally. Guest installation depends on Berth support.
+
+The private `.dotfiles-managed` manifest records the last installed file
+hashes. A local edit or a collision blocks refresh. Save your changes
+elsewhere and move the conflicting file aside before retrying. Retirement
+keeps edited and unexpected files.
+
+If the policy is malformed, repair it first. Standalone
 files require explicit adoption. Automatic adoption is unavailable.
 Check ownership, remove unsafe links and use 0700 for Berth directories
 and 0600 for files if apply reports permission errors.
@@ -74,8 +90,9 @@ python3 -I scripts/berth-policy.py adopt
 
 Review the changes and type `yes` to continue. Adoption saves a private
 `config.toml.bak.*` beside the original, prepares the kit and enables
-managed policy even if Berth was disabled. It drops standalone SSH
-preferences and starts a fresh activation, so prior approvals expire.
+managed policy even if Berth was disabled. It enables SSH agent forwarding, requires
+signing with the personal Git key and starts a fresh activation, so prior
+approvals expire.
 Any other response cancels. If adoption fails, the original policy stays
 in place. After adoption, rerun `chezmoi apply` to finish setup.
 

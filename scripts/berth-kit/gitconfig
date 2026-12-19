@@ -1,0 +1,26 @@
+[user]
+    name = "{name}"
+    email = "{email}"
+    signingKey = "{key}"
+[commit]
+    gpgSign = true
+[gpg]
+    format = ssh
+[gpg "ssh"]
+    allowedSignersFile = ~/.config/git/allowed_signers
+[core]
+    autocrlf = input
+[push]
+    default = simple
+    autoSetupRemote = true
+[fetch]
+    prune = true
+[merge]
+    conflictStyle = zdiff3
+[alias]
+    st = status -sb
+    co = checkout
+    br = branch
+[delta]
+    navigate = true
+    line-numbers = true

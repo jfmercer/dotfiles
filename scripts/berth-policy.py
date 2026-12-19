@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Publish the minimal Berth machine policy from chezmoi's Mac hooks."""
+"""Publish the Berth machine policy from chezmoi's Mac hooks."""
 
 import argparse
 import base64
+from contextlib import ExitStack
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import uuid
 
 DISABLED = b"schema_version = 1\nenabled = false\nmanaged = true\n"
@@ -41,9 +46,22 @@ def parse(data, chezmoi):
         return {}
 
 
+def valid_key(key):
+    if not isinstance(key, str) or not key.startswith("ssh-ed25519 "):
+        return False
+    encoded = key.split(" ", 1)[1]
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return False
+    header = b"\0\0\0\x0bssh-ed25519\0\0\0\x20"
+    return (raw.startswith(header) and len(raw) == len(header) + 32
+            and base64.b64encode(raw).decode() == encoded)
+
+
 def validated(data, chezmoi):
     p = parse(data, chezmoi)
-    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "ssh"}
+    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "ssh", "signing", "workspace"}
             or type(p.get("schema_version")) is not int or p["schema_version"] != 1
             or type(p.get("enabled")) is not bool or type(p.get("managed", False)) is not bool
             or p["enabled"] != ("activation_id" in p)):
@@ -51,6 +69,21 @@ def validated(data, chezmoi):
     if "ssh" in p:
         ssh = p["ssh"]
         if not isinstance(ssh, dict) or len(ssh) != 1 or type(ssh.get("forward_agent")) is not bool:
+            return None
+    if "signing" in p:
+        signing = p["signing"]
+        if (not isinstance(signing, dict) or len(signing) != 2
+                or signing.get("required") is not True or not valid_key(signing.get("public_key"))
+                or not p.get("ssh", {}).get("forward_agent")):
+            return None
+    if "workspace" in p:
+        workspace = p["workspace"]
+        if not isinstance(workspace, dict) or len(workspace) != 1:
+            return None
+        name = workspace.get("directory")
+        if (not isinstance(name, str) or name.startswith("-")
+                or any(unicodedata.category(c) == "Cc" for c in name)
+                or (name != "." and any(part in ("", ".", "..") for part in name.split("/")))):
             return None
     if p["enabled"]:
         try:
@@ -103,8 +136,28 @@ def write_private(directory, prefix, data):
     return path
 
 
-# A minimal kit until the personal files ship. Only this exact marker is ours.
-MARKER = b"Managed by dotfiles for Berth.\n"
+# Only these destinations can be managed, even if the manifest is edited.
+SKILL = ("skills/tdd/SKILL.md", "skills/tdd/tests.md", "skills/tdd/mocking.md")
+FILES = ("gitconfig", "allowed_signers", "aliases.zsh", "AGENTS.md", *SKILL)
+LEGACY = b"Managed by dotfiles for Berth.\n"
+
+
+def personal_files(name, email, key):
+    if (not name or not name.strip() or any(c in name for c in '\\"\n\r')
+            or not email or not re.fullmatch(r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+", email)):
+        raise ValueError("invalid Git name or signer email")
+    root = Path(__file__).resolve().parent.parent
+    files = {}
+    for name_in_kit in FILES:
+        if name_in_kit == "allowed_signers":
+            files[name_in_kit] = f"{email} {key}\n".encode()
+            continue
+        source = root / (".agents" if name_in_kit in SKILL else "scripts/berth-kit") / name_in_kit
+        if source.resolve() != source or not source.is_file() or not source.stat().st_size:
+            raise ValueError(f"missing or unsafe kit source {source}")
+        files[name_in_kit] = source.read_bytes()
+    files["gitconfig"] = files["gitconfig"].decode().format(name=name, email=email, key=key).encode()
+    return files
 
 
 def ensure_directory(path):
@@ -113,50 +166,118 @@ def ensure_directory(path):
         raise ValueError(f"directory disappeared at {path}")
 
 
-def reconcile_kit(directory, activate):
+def encode_manifest(hashes):
+    return (json.dumps(hashes, sort_keys=True) + "\n").encode()
+
+
+def ownership(marker):
+    if marker in (None, LEGACY):
+        return {}
+    try:
+        hashes = json.loads(marker)
+        if (isinstance(hashes, dict) and hashes.keys() == set(FILES)
+                and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                        for v in hashes.values())
+                and marker == encode_manifest(hashes)):
+            return hashes
+    except ValueError:
+        pass
+    return None
+
+
+def kit_directories(kit):
+    return (kit, kit / "skills", kit / "skills/tdd")
+
+
+def kit_changes(kit, files):
+    activate = files is not None
+    for path in kit_directories(kit):
+        checked(path, directory=True)
+    marker = kit / ".dotfiles-managed"
+    previous = read(marker)
+    hashes = ownership(previous)
+    if hashes is None:
+        if activate:
+            raise ValueError(f"review modified {marker}")
+        print(f"Preserving modified {marker} and kit", file=sys.stderr)
+        return {}
+    changes = {}
+    for name in FILES:
+        path = kit / name
+        current = read(path)
+        if current is not None and hashlib.sha256(current).hexdigest() != hashes.get(name):
+            if activate:
+                raise ValueError(f"review modified or unmanaged {path}")
+            print(f"Preserving modified or unmanaged {path}", file=sys.stderr)
+            continue
+        target = files[name] if activate else None
+        if current != target:
+            changes[path] = (current, target)
+    target = None
+    if activate:
+        target = encode_manifest({name: hashlib.sha256(data).hexdigest()
+                                  for name, data in files.items()})
+    if previous != target:
+        changes[marker] = (previous, target)
+    return changes
+
+
+def retire_kit(directory):
     kit = directory / "kit"
     if not checked(kit, directory=True):
-        if not activate:
-            return
-        ensure_directory(kit)
-    marker = kit / ".dotfiles-managed"
-    current = read(marker)
-    if activate:
-        if current is None:
-            staged = write_private(kit, ".stage.", MARKER)
-            try:
-                os.replace(staged, marker)
-            finally:
-                staged.unlink(missing_ok=True)
-        elif current != MARKER:
-            raise ValueError(f"review modified {marker}")
-    elif current == MARKER:
-        marker.unlink()
-        if not any(kit.iterdir()):
-            kit.rmdir()
-    elif current is not None:
-        print(f"Preserving modified {marker}", file=sys.stderr)
+        return
+    changes = kit_changes(kit, None)
+    for path, (old, _) in changes.items():
+        if read(path) != old:
+            raise ValueError(f"kit changed during retirement at {path}")
+        path.unlink()
+    if changes:
+        for path in reversed(kit_directories(kit)):
+            if checked(path, directory=True) and not any(path.iterdir()):
+                path.rmdir()
 
 
-def publish(policy, old, data, activate, chezmoi):
+def publish(policy, old, data, files, chezmoi):
     if not validated(data, chezmoi):
         raise ValueError("invalid generated policy")
-    candidate = write_private(policy.parent, ".candidate.", data)
+    changes = kit_changes(policy.parent / "kit", files) if files is not None else {}
+    # Prepare replacements and rollback copies before touching any live file.
+    # The policy is always checked last, even when its bytes haven't changed.
+    changes[policy] = (old, data)
+    stage = Path(tempfile.mkdtemp(dir=policy.parent, prefix=".stage."))
     try:
-        if activate:
-            reconcile_kit(policy.parent, True)
-        if read(policy) != old:
-            raise ValueError("policy changed during apply")
-        if old == data:
-            candidate.unlink()
-            return
-        # The candidate has already been read back. Commit activation last,
-        # with no fallible verification or cleanup after the rename.
-        os.replace(candidate, policy)
-    except Exception:
-        candidate.unlink(missing_ok=True)
-        raise
-    if not activate and read(policy) != DISABLED:
+        staged = {}
+        backups = {}
+        for path, (before, after) in changes.items():
+            if before != after:
+                staged[path] = write_private(stage, "new.", after)
+                if before is not None and path != policy:
+                    backups[path] = write_private(stage, "old.", before)
+        with ExitStack() as rollback:
+            if files is not None:
+                for directory in kit_directories(policy.parent / "kit"):
+                    if not checked(directory, directory=True):
+                        directory.mkdir(mode=0o700)
+                        rollback.callback(directory.rmdir)
+                        checked(directory, directory=True)
+            for path, (before, after) in changes.items():
+                if read(path) != before:
+                    raise ValueError(f"changed during apply at {path}")
+                if before == after:
+                    continue
+                os.replace(staged[path], path)
+                if path != policy:
+                    if before is None:
+                        rollback.callback(path.unlink, missing_ok=True)
+                    else:
+                        rollback.callback(os.replace, backups[path], path)
+            rollback.pop_all()
+    finally:
+        try:
+            shutil.rmtree(stage)
+        except OSError:
+            print(f"Review private staging files at {stage}", file=sys.stderr)
+    if files is None and read(policy) != DISABLED:
         raise ValueError("disablement verification failed")
 
 
@@ -181,22 +302,20 @@ def require_personal_mac():
         raise ValueError("adoption requires a personal Mac with Boolean work: false")
 
 
-def confirm_adoption(policy, previous):
+def confirm_adoption(policy):
     print(f"Replace {policy} with managed settings and prepare the personal kit.")
     print("Berth will be enabled with a fresh activation ID. Prior approvals will expire.")
-    if "ssh" in previous:
-        print("Remove ssh.forward_agent and return to the default (off).")
+    print("Set ssh.forward_agent = true and require signing with the personal Git key.")
     print("A private backup will be saved alongside the original.")
     print("Type yes to adopt: ", end="", flush=True)
     if sys.stdin.readline().strip() != "yes":
         raise ValueError("adoption cancelled")
 
 
-def provision(home, action, chezmoi):
+def provision(home, action, chezmoi, *, key=None, name=None, email=None):
     activate = action != "revoke"
     adopt = action == "adopt"
     directory = home / ".config/berth"
-    policy = directory / "config.toml"
     for path in (directory.parent, directory):
         if not checked(path, directory=True):
             if adopt:
@@ -204,26 +323,63 @@ def provision(home, action, chezmoi):
             if not activate and not installed(home):
                 return
             ensure_directory(path)
+    confirmed = None
+    if adopt:
+        policy = directory / "config.toml"
+        confirmed = read(policy)
+        previous = validated(confirmed, chezmoi) if confirmed is not None else None
+        if not previous or previous.get("managed"):
+            raise ValueError("adoption requires a standalone config.toml")
+        confirm_adoption(policy)
+        # Classification can change while the prompt is open.
+        profile = subprocess.check_output(
+            ["chezmoi", "execute-template"],
+            input=b'{{ if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}'
+                  b'{{ list .signing_key .git_name .email | toJson }}{{ end }}')
+        if not profile:
+            raise ValueError("adoption requires a personal Mac with Boolean work: false")
+        key, name, email = json.loads(profile)
+    # Berth writers lock the directory because publication replaces the file.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Berth policy is locked by another writer") from None
+        if not checked(directory, directory=True) or not os.path.samestat(os.fstat(fd), directory.stat()):
+            raise ValueError("Berth directory changed during apply")
+        reconcile(home, directory, activate, chezmoi, confirmed=confirmed, key=key, name=name, email=email)
+    finally:
+        os.close(fd)
+
+
+def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email):
+    policy = directory / "config.toml"
     old = read(policy)
     previous = validated(old, chezmoi) if old is not None else None
     if activate:
         if old is not None and not previous:
             raise ValueError("repair malformed config.toml before applying")
-        if adopt:
-            if not previous or previous.get("managed"):
-                raise ValueError("adoption requires a standalone config.toml")
-            confirm_adoption(policy, previous)
-            # Classification can change while the prompt is open.
-            require_personal_mac()
+        if confirmed is not None:
+            if old != confirmed:
+                raise ValueError("policy changed during adoption")
             backup_policy(policy, old)
             identifier = uuid.uuid4()
         elif previous and not previous.get("managed"):
             raise ValueError("standalone config.toml requires explicit adoption")
         else:
             identifier = (previous or {}).get("activation_id") or uuid.uuid4()
+        if not valid_key(key):
+            raise ValueError("invalid signing_key")
         data = (f'schema_version = 1\nenabled = true\nmanaged = true\n'
-                f'activation_id = "{identifier}"\n').encode()
-        publish(policy, old, data, True, chezmoi)
+                f'activation_id = "{identifier}"\n'
+                f'\n[signing]\nrequired = true\npublic_key = "{key}"\n'
+                '[ssh]\nforward_agent = true\n').encode()
+        if previous and "workspace" in previous:
+            workspace = json.dumps(previous["workspace"]["directory"], ensure_ascii=False)
+            data += f'\n[workspace]\ndirectory = {workspace}\n'.encode()
+        files = personal_files(name=name, email=email, key=key)
+        publish(policy, old, data, files, chezmoi)
         return
 
     # Leave valid disabled files byte-for-byte intact, including standalone ones.
@@ -234,9 +390,9 @@ def provision(home, action, chezmoi):
         if revoke and (not previous or not previous.get("managed")):
             backup_policy(policy, old)
     if revoke:
-        publish(policy, old, DISABLED, False, chezmoi)
+        publish(policy, old, DISABLED, None, chezmoi)
     try:
-        reconcile_kit(directory, False)
+        retire_kit(directory)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"Berth is inactive. Review the remaining kit. {error}")
 
@@ -249,6 +405,9 @@ if __name__ == "__main__":
         hook = actions.add_parser(name)
         hook.add_argument("home", type=Path)
         hook.add_argument("chezmoi")
+        if name == "activate":
+            for field in ("key", "name", "email"):
+                hook.add_argument(field)
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -256,7 +415,7 @@ if __name__ == "__main__":
             require_personal_mac()
             provision(Path.home(), args.action, "chezmoi")
         else:
-            provision(args.home, args.action, args.chezmoi)
+            provision(**vars(args))
     except KeyboardInterrupt:
         sys.exit("Berth operation interrupted")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
