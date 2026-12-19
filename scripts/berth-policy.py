@@ -168,11 +168,39 @@ def installed(home):
     return shutil.which("berth", path=os.pathsep.join(search)) is not None
 
 
-def provision(home, activate, chezmoi):
+def backup_policy(policy, old):
+    backup = write_private(policy.parent, "config.toml.bak.", old)
+    print(f"Berth policy backed up to {backup}", file=sys.stderr)
+
+
+def require_personal_mac():
+    eligible = subprocess.check_output(
+        ["chezmoi", "execute-template"],
+        input=b'{{ and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) }}')
+    if eligible != b"true":
+        raise ValueError("adoption requires a personal Mac with Boolean work: false")
+
+
+def confirm_adoption(policy, previous):
+    print(f"Replace {policy} with managed settings and prepare the personal kit.")
+    print("Berth will be enabled with a fresh activation ID. Prior approvals will expire.")
+    if "ssh" in previous:
+        print("Remove ssh.forward_agent and return to the default (off).")
+    print("A private backup will be saved alongside the original.")
+    print("Type yes to adopt: ", end="", flush=True)
+    if sys.stdin.readline().strip() != "yes":
+        raise ValueError("adoption cancelled")
+
+
+def provision(home, action, chezmoi):
+    activate = action != "revoke"
+    adopt = action == "adopt"
     directory = home / ".config/berth"
     policy = directory / "config.toml"
     for path in (directory.parent, directory):
         if not checked(path, directory=True):
+            if adopt:
+                raise ValueError("adoption requires a standalone config.toml")
             if not activate and not installed(home):
                 return
             ensure_directory(path)
@@ -181,9 +209,18 @@ def provision(home, activate, chezmoi):
     if activate:
         if old is not None and not previous:
             raise ValueError("repair malformed config.toml before applying")
-        if previous and not previous.get("managed"):
+        if adopt:
+            if not previous or previous.get("managed"):
+                raise ValueError("adoption requires a standalone config.toml")
+            confirm_adoption(policy, previous)
+            # Classification can change while the prompt is open.
+            require_personal_mac()
+            backup_policy(policy, old)
+            identifier = uuid.uuid4()
+        elif previous and not previous.get("managed"):
             raise ValueError("standalone config.toml requires explicit adoption")
-        identifier = (previous or {}).get("activation_id") or uuid.uuid4()
+        else:
+            identifier = (previous or {}).get("activation_id") or uuid.uuid4()
         data = (f'schema_version = 1\nenabled = true\nmanaged = true\n'
                 f'activation_id = "{identifier}"\n').encode()
         publish(policy, old, data, True, chezmoi)
@@ -195,8 +232,7 @@ def provision(home, activate, chezmoi):
     else:
         revoke = not previous or previous["enabled"]
         if revoke and (not previous or not previous.get("managed")):
-            backup = write_private(directory, "config.toml.bak.", old)
-            print(f"Berth policy backed up to {backup}", file=sys.stderr)
+            backup_policy(policy, old)
     if revoke:
         publish(policy, old, DISABLED, False, chezmoi)
     try:
@@ -207,14 +243,22 @@ def provision(home, activate, chezmoi):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("activate", "revoke"))
-    parser.add_argument("home", type=Path)
-    parser.add_argument("chezmoi")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("adopt", help="take over standalone settings on a personal Mac")
+    for name in ("activate", "revoke"):
+        hook = actions.add_parser(name)
+        hook.add_argument("home", type=Path)
+        hook.add_argument("chezmoi")
     args = parser.parse_args()
     os.umask(0o077)
-    activate = args.action == "activate"
     try:
-        provision(args.home, activate, args.chezmoi)
+        if args.action == "adopt":
+            require_personal_mac()
+            provision(Path.home(), args.action, "chezmoi")
+        else:
+            provision(args.home, args.action, args.chezmoi)
+    except KeyboardInterrupt:
+        sys.exit("Berth operation interrupted")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        warning = "activation failed" if activate else "revocation failed, old policy may still be active"
+        warning = "revocation failed, old policy may still be active" if args.action == "revoke" else f"{args.action} failed"
         sys.exit(f"Berth {warning}. Check ~/.config/berth/config.toml. {error}")

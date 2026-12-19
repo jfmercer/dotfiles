@@ -13,12 +13,13 @@ setup() {
     ineligible=('work: true' 'work: "false"' 'work: 0' 'email: old')
     id=550e8400-e29b-41d4-a716-446655440000
     active=$'schema_version = 1\nenabled = true\nmanaged = true\nactivation_id = "'"$id"'"'
-    disabled=$'schema_version = 1\nenabled = false\nmanaged = true'
+    standalone_disabled=$'schema_version = 1\nenabled = false'
+    disabled="$standalone_disabled"$'\nmanaged = true'
     make_stub sbx <<'STUB'
 echo sbx >> "$STUB_LOG"
 exit 1
 STUB
-    cm=(chezmoi -S "$REPO_ROOT" -D "$home" -c "$config")
+    cm=("$(command -v chezmoi)" -S "$REPO_ROOT" -D "$home" -c "$config")
 }
 
 render() {
@@ -72,7 +73,7 @@ STUB
         mv "$policy" "$home/prior"
         provision "$setting"
         [ "$(cat "$policy")" = "$disabled" ]
-        for state in "$disabled" "${disabled%$'\nmanaged = true'}"; do
+        for state in "$disabled" "$standalone_disabled"; do
             seed "$state"
             provision "$setting"
             [ "$(cat "$policy")" = "$state" ]
@@ -100,7 +101,7 @@ STUB
             mv "${backups[0]}" "$home/last"
         done
     done
-    seed "${disabled%$'\nmanaged = true'}"
+    seed "$standalone_disabled"
     run provision 'work: false'
     assert_failure
     [[ "$output" == *adopt* ]]
@@ -178,7 +179,7 @@ STUB
         [ ! -e "$dir" ]
     done
     for state in "$active" "$disabled" "${active/managed = true/managed = false}" \
-        "${disabled%$'\nmanaged = true'}" 'malformed'; do
+        "$standalone_disabled" 'malformed'; do
         seed "$state"
         for setting in 'work: true' 'work: false'; do
             provision "$setting"
@@ -292,4 +293,128 @@ STUB
         sed "s|/opt/homebrew/bin|$home|g; s|/usr/local/bin|$home|g" "$template"
     } | env PATH="$(only_stubs chezmoi)" "${cm[@]}" execute-template > "$BATS_TEST_TMPDIR/hook"
     [ ! -s "$BATS_TEST_TMPDIR/hook" ]
+}
+
+adopt() {
+    printf 'data:\n  %s\n' "${1-work: false}" > "$config"
+    export REAL_CHEZMOI="${cm[0]}" ADOPT_CONFIG="$config" ADOPT_OS="$os"
+    make_stub chezmoi <<'STUB'
+if [[ $1 == execute-template ]]; then
+    { printf '{{ $_ := set .chezmoi "os" "%s" }}' "$ADOPT_OS"; cat; } |
+        "$REAL_CHEZMOI" -c "$ADOPT_CONFIG" -S "$REPO_ROOT" -D "$HOME" execute-template || exit 1
+    if [[ ${SWITCH_TO_WORK:-} == yes ]]; then
+        printf 'data:\n  work: true\n' > "$ADOPT_CONFIG"
+    fi
+else
+    exec "$REAL_CHEZMOI" "$@"
+fi
+STUB
+    HOME="$home" python3 -I "$REPO_ROOT/scripts/berth-policy.py" adopt
+}
+
+@test "confirmed adoption backs up standalone settings privately and starts a fresh managed activation" {
+    seed "${active/managed = true/managed = false}"$'\n[ssh]\nforward_agent = true\n# hidden'
+    cp "$policy" "$home/original"
+    run adopt <<<yes
+    assert_success
+    assert_output_contains "managed"
+    assert_output_contains "forward_agent"
+    assert_output_contains "activation"
+    assert_output_lacks hidden
+    local backups=("$dir"/config.toml.bak.*)
+    [ "${#backups[@]}" -eq 1 ]
+    cmp "$home/original" "${backups[0]}"
+    [ -n "$(find "${backups[0]}" -user "$(id -un)" -perm 0600)" ]
+    grep -qx 'managed = true' "$policy"
+    grep -qx 'enabled = true' "$policy"
+    grep -Eq '^activation_id = "[a-f0-9-]{36}"$' "$policy"
+    run grep -Eq "$id|forward_agent" "$policy"
+    [ "$status" -eq 1 ]
+    [ -f "$dir/kit/.dotfiles-managed" ]
+    cp "$policy" "$home/adopted"
+    provision 'work: false'
+    cmp "$home/adopted" "$policy"
+    [ ! -s "$STUB_LOG" ]
+}
+
+@test "adoption requires an eligible Mac and an existing valid standalone policy" {
+    run adopt <<<yes
+    assert_failure
+    [ ! -e "$dir" ]
+    for prior in "$disabled" "$active" "malformed"; do
+        seed "$prior"
+        run adopt <<<yes
+        assert_failure
+        [ "$(cat "$policy")" = "$prior" ]
+    done
+    seed "$standalone_disabled"
+    for setting in "${ineligible[@]}"; do
+        run adopt "$setting" <<<yes
+        assert_failure
+    done
+    os=linux
+    run adopt <<<yes
+    assert_failure
+    [ "$(ls -A "$dir")" = config.toml ]
+    os=darwin
+    run adopt <<<yes
+    assert_success
+    grep -qx 'enabled = true' "$policy"
+    grep -qx 'managed = true' "$policy"
+}
+
+@test "declining adoption or closing input leaves standalone settings untouched" {
+    seed "$standalone_disabled"
+    cp "$policy" "$home/original"
+    for answer in no y ''; do
+        run adopt <<<"$answer"
+        assert_failure
+        assert_output_contains "cancelled"
+    done
+    run adopt </dev/null
+    assert_failure
+    assert_output_contains "cancelled"
+    cmp "$policy" "$home/original"
+    [ "$(ls -A "$dir")" = config.toml ]
+}
+
+@test "failed kit preparation after confirmation preserves the standalone file and backup" {
+    seed "${active/managed = true/managed = false}"
+    cp "$policy" "$home/original"
+    mkdir "$home/elsewhere"
+    ln -s "$home/elsewhere" "$dir/kit"
+    run adopt <<<yes
+    assert_failure
+    cmp "$policy" "$home/original"
+    cmp "$dir"/config.toml.bak.* "$home/original"
+    [ -z "$(ls -A "$home/elsewhere")" ]
+}
+
+@test "a failed adoption backup blocks activation before kit preparation" {
+    seed "$standalone_disabled"
+    cp "$policy" "$home/original"
+    make_stub chezmoi <<'STUB'
+if [[ $1 == execute-template ]]; then
+    printf true
+else
+    exec "$REAL_CHEZMOI" "$@"
+fi
+STUB
+    run env HOME="$home" REAL_CHEZMOI="${cm[0]}" bash -c \
+        'ulimit -f 0; exec python3 -I "$REPO_ROOT/scripts/berth-policy.py" adopt' <<<yes
+    assert_failure
+    assert_output_contains "Type yes"
+    cmp "$policy" "$home/original"
+    [ ! -e "$dir/kit" ]
+}
+
+@test "switching to work mode during adoption prevents activation even after confirmation" {
+    seed "$standalone_disabled"
+    export SWITCH_TO_WORK=yes
+    run adopt <<<yes
+    assert_failure
+    assert_output_contains "Type yes"
+    assert_output_contains "personal Mac"
+    [ "$(cat "$policy")" = "$standalone_disabled" ]
+    [ "$(ls -A "$dir")" = config.toml ]
 }
