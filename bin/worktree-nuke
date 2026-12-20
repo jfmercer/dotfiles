@@ -1,0 +1,9 @@
+#!/bin/sh
+# Force-remove all linked worktrees, discarding any uncommitted changes.
+
+git worktree list --porcelain |
+    awk '/^worktree / {sub(/^worktree /, ""); print}' |
+    tail -n +2 |
+    while IFS= read -r wt; do
+        git worktree remove --force "$wt"
+    done && git worktree prune
