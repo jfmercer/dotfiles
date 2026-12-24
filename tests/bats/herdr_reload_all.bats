@@ -232,21 +232,27 @@ STUB
 
 # ------------------------------------------------------------ missing deps
 
-@test "without the Berth CLI, reload only on a host with no Berth state or config" {
+@test "a staged Berth config without the CLI or pane state allows normal reload" {
     stub_herdr '{"result":{"panes":[{"pane_id":"w1:p1","agent":null}]}}'
     mv "$STUB_BIN/berth" "$HOME/unused"
-    run env PATH="$(only_stubs jq)" "$HRA"
-    assert_success
-    assert_equal "$(reloaded_panes)" "w1:p1"
-
-    : >"$STUB_LOG"
-    mkdir -p "$HOME/.config/berth"
+    mkdir -p "$HOME/.config/berth" "$HOME/.local/state/berth/tasks"
     touch "$HOME/.config/berth/config.toml"
     run env PATH="$(only_stubs jq)" "$HRA"
     assert_success
-    assert_nothing_reloaded
-    mv "$HOME/.config/berth/config.toml" "$HOME/unused-config"
+    assert_equal "$(reloaded_panes)" "w1:p1"
+}
 
+@test "without the CLI, existing or ambiguous Berth pane state prevents reload" {
+    stub_herdr '{"result":{"panes":[{"pane_id":"w1:p1","agent":null}]}}'
+    mv "$STUB_BIN/berth" "$HOME/unused"
+    mkdir -p "$HOME/.local/state"
+    ln -s "$HOME/missing" "$HOME/.local/state/berth"
+    run env PATH="$(only_stubs jq)" "$HRA"
+    assert_success
+    assert_nothing_reloaded
+    assert_output_contains "berth not found"
+
+    mv "$HOME/.local/state/berth" "$HOME/unused-link"
     mkdir -p "$HOME/.local/state/berth/panes"
     touch "$HOME/.local/state/berth/panes/w1:p1.lock"
     run env PATH="$(only_stubs jq)" "$HRA"

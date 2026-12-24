@@ -20,6 +20,19 @@ exit_with_error() {
     exit 1
 }
 
+# A personal Mac can have a staged config before Berth is installed. Only
+# allow the no-CLI fallback if we can tell the pane registry is absent.
+pane_registry_absent() {
+    local dir="$HOME" part
+    for part in .local state berth panes; do
+        [[ -d "$dir" && -x "$dir" ]] || return 1
+        dir="$dir/$part"
+        [[ ! -L "$dir" ]] || return 1
+        [[ -e "$dir" ]] || return 0
+    done
+    return 1
+}
+
 main() {
     command -v herdr >/dev/null 2>&1 || exit_with_error "herdr not found on PATH"
     command -v jq    >/dev/null 2>&1 || exit_with_error "jq not found on PATH"
@@ -60,7 +73,7 @@ save your work first." ;;
     local check_berth=false
     if command -v berth >/dev/null 2>&1; then
         check_berth=true
-    elif [[ -e "$HOME/.local/state/berth" || -e "$HOME/.config/berth/config.toml" ]]; then
+    elif ! pane_registry_absent; then
         echo "WARN: berth not found on PATH, skipping reloads because pane activity is unknown" >&2
         return 0
     fi
