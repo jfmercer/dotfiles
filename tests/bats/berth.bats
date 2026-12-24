@@ -572,3 +572,41 @@ STUB
     [[ "$output" == *"simulated policy write failure"* ]]
     diff -r "$home/prior" "$dir"
 }
+
+@test "real apply verifies the binary before publishing new policy fields and can revoke offline" {
+    setup_berth_apply
+    cp "$REPO_ROOT/scripts/berth-install.py" "$src/scripts/"
+    echo 'scripts/' > "$src/.chezmoiignore"
+    { printf '{{ $_ := set .chezmoi "os" "darwin" }}{{ $_ := set .chezmoi "arch" "arm64" }}'
+      cat "$REPO_ROOT/.chezmoiscripts/darwin/run_after_97_berth_install.sh.tmpl"
+    } > "$scripts/run_after_97_berth_install.sh.tmpl"
+    seed "$active"
+    "${cm[@]}" execute-template --init < "$REPO_ROOT/.chezmoi.yaml.tmpl" > "$config"
+    export BERTH_ARTIFACT="$home/candidate"
+    cat > "$BERTH_ARTIFACT" <<'SCRIPT'
+#!/bin/sh
+echo 'berth v1.0.0 (machine schema 1)'
+SCRIPT
+    digest=$(shasum -a 256 < "$BERTH_ARTIFACT")
+    printf '{"version":"v1.0.0","sha256":{"arm64":"%s"}}\n' "${digest%% *}" > "$src/scripts/berth-pin.json"
+    mv "$BERTH_ARTIFACT" "$home/saved"
+    run "${apply[@]}"
+    assert_failure
+    assert_output_contains 'Berth installation failed'
+    [ "$(cat "$policy")" = "$active" ]
+
+    mv "$home/saved" "$BERTH_ARTIFACT"
+    "${apply[@]}"
+    cmp "$BERTH_ARTIFACT" "$home/.local/bin/berth"
+    grep -Fx '[signing]' "$policy"
+    echo broken > "$src/scripts/berth-pin.json"
+    printf 'data:\n  work: true\n' > "$config"
+    "${apply[@]}"
+    [ "$(cat "$policy")" = "$disabled" ]
+    echo '{}' > "$src/scripts/berth-pin.json"
+    mv "$home/.local/bin/berth" "$home/removed"
+    "${cm[@]}" execute-template --init < "$REPO_ROOT/.chezmoi.yaml.tmpl" > "$config"
+    "${apply[@]}"
+    grep -qx 'enabled = true' "$policy"
+    [ ! -e "$home/.local/bin/berth" ]
+}
