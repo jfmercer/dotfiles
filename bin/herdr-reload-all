@@ -2,10 +2,8 @@
 #
 # herdr-reload-all - re-exec the login shell in every herdr shell pane at once.
 #
-# Runs the `reload` alias (exec $SHELL -l) in every herdr pane that is NOT hosting
-# an AI agent, so updated dotfiles take effect across all tabs and workspaces without
-# reloading each pane by hand. Agent panes (e.g. claude) are skipped so "reload" is
-# never typed into an agent's prompt.
+# Herdr can report a Berth agent as a shell. Check Berth immediately before
+# sending reload so an active or uncertain agent never receives the command.
 #
 # If the herdr CLI has outpaced the running server (a "protocol mismatch", common
 # after `brew upgrade herdr`), this explains how to restart the server instead of
@@ -30,7 +28,7 @@ main() {
     # {"error":{"code","message"}} on failure. After `brew upgrade herdr` bumps the CLI
     # past the still-running server, that failure is code "protocol_mismatch" -- catch it
     # and explain the fix instead of leaking raw JSON or silently reloading nothing.
-    local panes_json err_code
+    local panes_json err_code activity
     panes_json="$(herdr pane list 2>&1)" || true
 
     # Reject anything that is not a result/error envelope before touching it.
@@ -59,12 +57,30 @@ save your work first." ;;
             exit_with_error "herdr pane list failed ($err_code): $(printf '%s' "$panes_json" | jq -r '.error.message // .' 2>/dev/null)" ;;
     esac
 
+    local check_berth=false
+    if command -v berth >/dev/null 2>&1; then
+        check_berth=true
+    elif [[ -e "$HOME/.local/state/berth" || -e "$HOME/.config/berth/config.toml" ]]; then
+        echo "WARN: berth not found on PATH, skipping reloads because pane activity is unknown" >&2
+        return 0
+    fi
+
     # Keep only non-agent (shell) panes and reload each. `// []` because a
     # well-formed envelope with no panes key would otherwise fail with "cannot
     # iterate over null" and, via pipefail, abort.
     printf '%s' "$panes_json" \
-        | jq -r '(.result.panes // [])[] | select(.agent == null) | .pane_id' \
+        | jq -r '(.result.panes // [])[]
+            | objects | select(has("agent")) | select(.agent == null)
+            | .pane_id | strings | select(test("^w[0-9]+:p[0-9]+\\z"))' \
         | while read -r pane; do
+            if "$check_berth"; then
+                activity="$(berth pane-activity "$pane" 2>&1)" || activity=unknown
+                case "$activity" in
+                    inactive) ;;
+                    active) continue ;;
+                    *) echo "WARN: unknown Berth activity for $pane, skipping" >&2; continue ;;
+                esac
+            fi
             herdr pane run "$pane" 'reload' || echo "WARN: could not reload $pane" >&2
         done
 }
