@@ -60,15 +60,17 @@ never restarted automatically.
 At the end of a personal Mac apply, chezmoi stages a private kit under
 `~/.config/berth/kit/` before publishing `~/.config/berth/config.toml`.
 The policy explicitly permits SSH agent forwarding and requires signing
-with the shared public `signing_key`. Berth versions without signing support
-may block launch. Routine applies retain the activation ID.
+with the shared public `signing_key`. Chezmoi uses the same `email` for
+[`git.email` in machine policy](https://github.com/jfmercer/berth/blob/master/docs/configuration.md),
+the kit's `gitconfig` and `allowed_signers`. If the address is missing or
+invalid, correct `data.email` in `~/.config/chezmoi/chezmoi.yaml` and run
+`chezmoi apply` again. Reapplying adds the missing signer email to RC1
+managed policies and retains the activation ID. Berth versions without
+signing support may block launch.
 
-The current [Berth schema](https://github.com/jfmercer/berth/blob/master/docs/configuration.md)
-accepts signing and forwarding. Git identity and preferences live in the
-kit's `gitconfig`, with matching `allowed_signers` for the guest's
-`~/.config/git/allowed_signers`. The kit also includes `aliases.zsh`,
-portable `AGENTS.md` instructions and the TDD skill. Applying stages these
-files locally. Guest installation depends on Berth support.
+The kit includes `allowed_signers` for the guest's `~/.config/git/allowed_signers`,
+`aliases.zsh`, portable `AGENTS.md` instructions and the TDD skill. Applying
+stages these files locally. Guest installation depends on Berth support.
 
 The private `.dotfiles-managed` manifest records the last installed file
 hashes. A local edit or a collision blocks refresh. Save your changes
