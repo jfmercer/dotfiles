@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load helpers/stub.bash
+load helpers/berth.bash
 
 setup() {
     command -v chezmoi >/dev/null || skip "chezmoi not installed"
@@ -7,7 +8,9 @@ setup() {
     home="$BATS_TEST_TMPDIR/home"
     cache="$home/custom cache"
     completion="$cache/zsh/completions/_berth"
+    src="$BATS_TEST_TMPDIR/src"
     mkdir -p "$home/.local/bin"
+    stage_berth_source "$src"
     make_stub berth <<'STUB'
 echo "berth $*" >> "$STUB_LOG"
 [[ $* == 'completion zsh' ]] || exit 1
@@ -25,11 +28,12 @@ STUB
 
 apply_hook() {
     local config="$BATS_TEST_TMPDIR/config.yaml" hook="$BATS_TEST_TMPDIR/hook"
+    if [[ $1 == 'work: false' ]]; then set -- "$1"$'\n  email: dev@example.org' "${2:-darwin}"; fi
     printf 'data:\n  %s\n' "$1" > "$config"
     {
         printf '{{ $_ := set .chezmoi "os" "%s" }}' "${2:-darwin}"
-        cat "$REPO_ROOT/.chezmoiscripts/darwin/run_after_98_berth_completions.sh.tmpl"
-    } | chezmoi -S "$REPO_ROOT" -D "$home" -c "$config" execute-template > "$hook" || return 1
+        cat "$REPO_ROOT/.chezmoiscripts/darwin/run_after_99_berth.sh.tmpl"
+    } | chezmoi -S "$src" -D "$home" -c "$config" execute-template > "$hook" || return 1
     HOME="$home" XDG_CACHE_HOME="$cache" bash "$hook"
 }
 

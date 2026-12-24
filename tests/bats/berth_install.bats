@@ -2,7 +2,6 @@
 load helpers/stub.bash
 
 setup() {
-    command -v chezmoi >/dev/null || skip "chezmoi not installed"
     setup_sandbox
     home="$BATS_TEST_TMPDIR/home"
     binary="$home/.local/bin/berth"
@@ -11,8 +10,6 @@ setup() {
     cp "$REPO_ROOT/scripts/berth-install.py" "$source_dir/scripts/"
     pin="$source_dir/scripts/berth-pin.json"
     export BERTH_ARTIFACT="$BATS_TEST_TMPDIR/artifact"
-    os=darwin
-    work='work: false'
     artifact v1.0.0
 }
 
@@ -27,11 +24,7 @@ SCRIPT
 }
 
 install_berth() {
-    printf 'data:\n  %s\n' "$work" > "$source_dir/config.yaml"
-    { printf '{{ $_ := set .chezmoi "os" "%s" }}{{ $_ := set .chezmoi "arch" "arm64" }}' "$os"
-      cat "$REPO_ROOT/.chezmoiscripts/darwin/run_after_97_berth_install.sh.tmpl"
-    } | chezmoi -c "$source_dir/config.yaml" -S "$source_dir" -D "$home" execute-template > "$home/hook" || return 1
-    env PATH="$(only_stubs python3)" bash "$home/hook"
+    env PATH="$(only_stubs python3)" python3 -I "$source_dir/scripts/berth-install.py" "$home" arm64
 }
 
 @test "clean personal install verifies a local artifact without Go or GitHub" {

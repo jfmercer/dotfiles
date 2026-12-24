@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -237,7 +238,7 @@ def retire_kit(directory):
                 path.rmdir()
 
 
-def publish(policy, old, data, files, chezmoi):
+def publish(policy, old, data, files, chezmoi, finish=None):
     if not validated(data, chezmoi):
         raise ValueError("invalid generated policy")
     changes = kit_changes(policy.parent / "kit", files) if files is not None else {}
@@ -251,7 +252,7 @@ def publish(policy, old, data, files, chezmoi):
         for path, (before, after) in changes.items():
             if before != after:
                 staged[path] = write_private(stage, "new.", after)
-                if before is not None and path != policy:
+                if before is not None and (path != policy or finish):
                     backups[path] = write_private(stage, "old.", before)
         with ExitStack() as rollback:
             if files is not None:
@@ -266,11 +267,13 @@ def publish(policy, old, data, files, chezmoi):
                 if before == after:
                     continue
                 os.replace(staged[path], path)
-                if path != policy:
+                if path != policy or finish:
                     if before is None:
                         rollback.callback(path.unlink, missing_ok=True)
                     else:
                         rollback.callback(os.replace, backups[path], path)
+            if finish:
+                finish()
             rollback.pop_all()
     finally:
         try:
@@ -312,7 +315,7 @@ def confirm_adoption(policy):
         raise ValueError("adoption cancelled")
 
 
-def provision(home, action, chezmoi, *, key=None, name=None, email=None):
+def provision(home, action, chezmoi, *, key=None, name=None, email=None, arch=None, host_home=None):
     activate = action != "revoke"
     adopt = action == "adopt"
     directory = home / ".config/berth"
@@ -348,12 +351,13 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
             raise ValueError("Berth policy is locked by another writer") from None
         if not checked(directory, directory=True) or not os.path.samestat(os.fstat(fd), directory.stat()):
             raise ValueError("Berth directory changed during apply")
-        reconcile(home, directory, activate, chezmoi, confirmed=confirmed, key=key, name=name, email=email)
+        reconcile(home, directory, activate, chezmoi, confirmed=confirmed, key=key, name=name, email=email,
+                  arch=arch, host_home=host_home)
     finally:
         os.close(fd)
 
 
-def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email):
+def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email, arch, host_home):
     policy = directory / "config.toml"
     old = read(policy)
     previous = validated(old, chezmoi) if old is not None else None
@@ -379,7 +383,30 @@ def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email
             workspace = json.dumps(previous["workspace"]["directory"], ensure_ascii=False)
             data += f'\n[workspace]\ndirectory = {workspace}\n'.encode()
         files = personal_files(name=name, email=email, key=key)
-        publish(policy, old, data, files, chezmoi)
+        if confirmed is not None:
+            publish(policy, old, data, files, chezmoi)
+            return
+
+        # Stage the trusted bytes first. Version and static completion do not
+        # acquire the policy lock. Keep it through both so revocation cannot
+        # race execution.
+        scripts = Path(__file__).parent
+        prepare = runpy.run_path(str(scripts / "berth-install.py"))["prepare"]
+        try:
+            with prepare(home, arch) as install:
+                active = previous and previous["enabled"]
+                if active:
+                    install()
+
+                def finish():
+                    if not active:
+                        install()
+                    subprocess.run(["bash", scripts / "berth-completions.sh", home, host_home, "install"],
+                                   check=True)
+
+                publish(policy, old, data, files, chezmoi, finish)
+        except (TypeError, KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+            raise ValueError(f"Berth installation failed. {error}") from error
         return
 
     # Leave valid disabled files byte-for-byte intact, including standalone ones.
@@ -406,7 +433,7 @@ if __name__ == "__main__":
         hook.add_argument("home", type=Path)
         hook.add_argument("chezmoi")
         if name == "activate":
-            for field in ("key", "name", "email"):
+            for field in ("key", "name", "email", "arch", "host_home"):
                 hook.add_argument(field)
     args = parser.parse_args()
     os.umask(0o077)

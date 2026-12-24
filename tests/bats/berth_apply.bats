@@ -1,0 +1,134 @@
+#!/usr/bin/env bats
+load helpers/stub.bash
+load helpers/berth.bash
+
+setup() {
+    command -v chezmoi >/dev/null || skip "chezmoi not installed"
+    setup_sandbox
+    export HOME="$BATS_TEST_TMPDIR/home" ASSET="$BATS_TEST_TMPDIR/asset"
+    export XDG_CACHE_HOME="$HOME/.cache"
+    unset BERTH_ARTIFACT
+    src="$BATS_TEST_TMPDIR/src"
+    hooks="$src/.chezmoiscripts/darwin"
+    policy="$HOME/.config/berth/config.toml"
+    kit="$HOME/.config/berth/kit"
+    completion="$XDG_CACHE_HOME/zsh/completions/_berth"
+    binary="$HOME/.local/bin/berth"
+    task="$HOME/.local/state/berth/tasks/task.json"
+    mkdir -p "$hooks" "${task%/*}"
+    echo pending > "$task"
+    stage_berth_source "$src"
+    for hook in "$REPO_ROOT"/.chezmoiscripts/darwin/*berth*.tmpl; do
+        {
+            printf '{{ $_ := set .chezmoi "os" "darwin" }}{{ $_ := set .chezmoi "arch" "arm64" }}'
+            cat "$hook"
+        } > "$hooks/${hook##*/}"
+    done
+    make_stub curl <<'STUB'
+cat "$ASSET" > "${!#}"
+STUB
+    # Instrument PATH lookups, staged downloads and the installed binary alike.
+    make_stub berth <<'STUB'
+policy="$HOME/.config/berth/config.toml"
+id=$(sed -n 's/^activation_id = "\(.*\)"$/\1/p' "$policy")
+if ! grep -qx 'enabled = true' "$policy" || ! grep -qx 'managed = true' "$policy"; then
+    id=inactive
+fi
+echo "$id $*" >> "$STUB_LOG"
+case "$*" in
+    version) echo "berth v1.0.0 (machine schema ${SCHEMA:-1})" ;;
+    'completion zsh') echo '#compdef berth' ;;
+    *) exit 1 ;;
+esac
+STUB
+    cp "$STUB_BIN/berth" "$ASSET"
+    digest=$(shasum -a 256 < "$ASSET")
+    printf '{"version":"v1.0.0","sha256":{"arm64":"%s"}}\n' "${digest%% *}" > "$src/scripts/berth-pin.json"
+}
+
+apply_profile() {
+    local config="$BATS_TEST_TMPDIR/chezmoi.yaml"
+    printf 'data:\n  email: dev@example.org\n  work: %s\n' "$1" > "$config"
+    chezmoi -c "$config" -S "$src" -D "$HOME" --persistent-state "$HOME/state" apply
+}
+
+active_id() {
+    sed -n 's/^activation_id = "\(.*\)"$/\1/p' "$policy"
+}
+
+assert_active() {
+    local id
+    id=$(active_id)
+    [ -n "$id" ]
+    assert_equal "$(stub_calls)" "$id version"$'\n'"$id completion zsh"
+    cmp "$ASSET" "$binary"
+    [ -x "$binary" ]
+    [ -s "$kit/.dotfiles-managed" ]
+    [ -s "$kit/gitconfig" ]
+    grep -qx '#compdef berth' "$completion"
+    assert_equal "$(cat "$task")" pending
+}
+
+assert_retired() {
+    grep -qx 'enabled = false' "$policy"
+    [ -z "$(active_id)" ]
+    [ ! -e "$kit" ]
+    [ ! -e "$completion" ]
+    [ ! -s "$STUB_LOG" ]
+    assert_equal "$(cat "$task")" pending
+}
+
+@test "full personal, repeat, work and personal applies invoke Berth only under the committed activation" {
+    apply_profile false
+    assert_active
+    first=$(active_id)
+    : > "$STUB_LOG"
+    apply_profile false
+    assert_active
+    assert_equal "$(active_id)" "$first"
+    : > "$STUB_LOG"
+    apply_profile true
+    assert_retired
+    apply_profile false
+    assert_active
+    [ "$(active_id)" != "$first" ]
+}
+
+@test "reactivation rejects corrupt downloads and kit conflicts without running Berth" {
+    apply_profile false
+    : > "$STUB_LOG"
+    apply_profile true
+    mv "$binary" "$HOME/previous"
+    echo '# corrupt' >> "$ASSET"
+    run apply_profile false
+    assert_failure
+    assert_output_contains 'SHA-256 mismatch'
+    assert_retired
+    [ ! -e "$binary" ]
+    cp "$HOME/previous" "$ASSET"
+    ln -s "$HOME" "$kit"
+    run apply_profile false
+    assert_failure
+    unlink "$kit"
+    assert_retired
+}
+
+@test "a version failure rolls back reactivation and the retry rotates the ID again" {
+    apply_profile false
+    first=$(active_id)
+    : > "$STUB_LOG"
+    apply_profile true
+    export SCHEMA=2
+    run apply_profile false
+    assert_failure
+    assert_output_contains 'machine schema'
+    failed=$(cut -d ' ' -f1 "$STUB_LOG")
+    [[ "$failed" =~ ^[a-f0-9-]{36}$ && "$failed" != "$first" ]]
+    assert_equal "$(stub_calls)" "$failed version"
+    : > "$STUB_LOG"
+    assert_retired
+    unset SCHEMA
+    apply_profile false
+    assert_active
+    [[ "$(active_id)" != "$first" && "$(active_id)" != "$failed" ]]
+}

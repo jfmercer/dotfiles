@@ -1,5 +1,6 @@
-"""Install the reviewed Mac pin before completion generation and activation."""
+"""Stage a reviewed Mac pin without invoking Berth until activation."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -11,9 +12,11 @@ import sys
 import tempfile
 
 
-def install(home, arch):
+@contextmanager
+def prepare(home, arch):
     pin = json.loads(Path(__file__).with_name("berth-pin.json").read_text())
     if pin == {}:
+        yield lambda: None
         return
     version = pin["version"]
     digest = pin["sha256"][arch]
@@ -27,7 +30,7 @@ def install(home, arch):
             raise ValueError(f"move the unexpected entry at {path} aside")
     previous = hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None
     if previous == digest:
-        verify_version(binary, version)
+        yield lambda: verify_version(binary, version)
         return
     if previous and (not receipt.is_file() or receipt.read_text().strip() != previous):
         raise ValueError(f"move the unmanaged or modified binary at {binary} aside first")
@@ -45,11 +48,15 @@ def install(home, arch):
         if hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
             raise ValueError("SHA-256 mismatch")
         candidate.chmod(0o755)
-        verify_version(candidate, version)
-        record = Path(stage) / "receipt"
-        record.write_text(digest + "\n")
-        candidate.replace(binary)
-        record.replace(receipt)
+
+        def install():
+            verify_version(candidate, version)
+            record = Path(stage) / "receipt"
+            record.write_text(digest + "\n")
+            candidate.replace(binary)
+            record.replace(receipt)
+
+        yield install
 
 
 def verify_version(binary, version):
@@ -60,6 +67,7 @@ def verify_version(binary, version):
 
 if __name__ == "__main__":
     try:
-        install(Path(sys.argv[1]), sys.argv[2])
+        with prepare(Path(sys.argv[1]), sys.argv[2]) as install:
+            install()
     except (TypeError, KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         sys.exit(f"Berth installation failed. Check the Mac pin and artifact. {error}")

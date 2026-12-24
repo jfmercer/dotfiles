@@ -1,11 +1,10 @@
-{{- if eq .chezmoi.os "darwin" -}}
 #!/usr/bin/env bash
 set -eu
 
-home={{ .chezmoi.destDir | shellQuote }}
+home=$1
 cache="${XDG_CACHE_HOME:-$home/.cache}/zsh"
 # A staging destination must never update the caller's live completion cache.
-if [[ "$home" != {{ .chezmoi.homeDir | shellQuote }} && "$cache" != "$home/"* ]]; then
+if [[ "$home" != "$2" && "$cache" != "$home/"* ]]; then
     cache="$home/.cache/zsh"
 fi
 file="$cache/completions/_berth"
@@ -22,25 +21,24 @@ if [[ -e "$file" ]] && ! cmp -s "$file" "$saved"; then
     exit 0
 fi
 
-{{ if deepEqual (get . "work") false -}}
-berth="$home/.local/bin/berth"
-[[ -x "$berth" ]] || exit 0
-mkdir -p "$cache/completions"
-tmp=$(mktemp "$cache/completions/.berth.XXXXXX")
-trap 'rm -f "$tmp" "$tmp.saved"' EXIT
-"$berth" completion zsh > "$tmp"
-if [[ $(head -n 1 "$tmp") != '#compdef berth' ]]; then
-    echo "Invalid Berth completion header" >&2
-    exit 1
+if [[ "$3" == install ]]; then
+    berth="$home/.local/bin/berth"
+    [[ -x "$berth" ]] || exit 0
+    mkdir -p "$cache/completions"
+    tmp=$(mktemp "$cache/completions/.berth.XXXXXX")
+    trap 'rm -f "$tmp" "$tmp.saved"' EXIT
+    "$berth" completion zsh > "$tmp"
+    if [[ $(head -n 1 "$tmp") != '#compdef berth' ]]; then
+        echo "Invalid Berth completion header" >&2
+        exit 1
+    fi
+    cmp -s "$tmp" "$file" && exit 0
+    cp "$tmp" "$tmp.saved"
+    mv "$tmp.saved" "$saved"
+    mv "$tmp" "$file"
+else
+    [[ -e "$file" || -e "$saved" ]] || exit 0
+    rm -f "$file" "$saved"
 fi
-cmp -s "$tmp" "$file" && exit 0
-cp "$tmp" "$tmp.saved"
-mv "$tmp.saved" "$saved"
-mv "$tmp" "$file"
-{{ else -}}
-[[ -e "$file" || -e "$saved" ]] || exit 0
-rm -f "$file" "$saved"
-{{ end -}}
 # dot_zshrc reuses a recent dump without checking for new or retired commands.
 rm -f "$cache/zcompdump"
-{{- end -}}
