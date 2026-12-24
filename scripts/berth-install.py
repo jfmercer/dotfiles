@@ -22,10 +22,9 @@ def install(home, arch):
     binary = home / ".local/bin/berth"
     binary.parent.mkdir(parents=True, exist_ok=True)
     receipt = binary.with_name(".berth.sha256")
-    if receipt.is_symlink() or (receipt.exists() and not receipt.is_file()):
-        raise ValueError(f"move the unexpected entry at {receipt} aside")
-    if binary.is_symlink() or (binary.exists() and not binary.is_file()):
-        raise ValueError(f"move the unexpected entry at {binary} aside")
+    for path in (receipt, binary):
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"move the unexpected entry at {path} aside")
     previous = hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None
     if previous == digest:
         verify_version(binary, version)

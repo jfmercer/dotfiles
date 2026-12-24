@@ -33,7 +33,41 @@ pane_registry_absent() {
     return 1
 }
 
-main() {
+# Compare bytes before shell substitution can strip extra newlines or NULs.
+pane_inactive() {
+    if berth pane-activity "$1" >"$scratch/out" 2>"$scratch/err" && [[ ! -s "$scratch/err" ]]; then
+        cmp -s "$scratch/out" - <<<inactive && return 0
+        cmp -s "$scratch/out" - <<<active && return 1
+    fi
+    echo "WARN: unknown Berth activity for $1, skipping" >&2
+    return 1
+}
+
+# Cross-workspace moves change Herdr's listed ID, but Berth holds the
+# inherited ID. Without a mapping, any shell could be the moved pane.
+check_launch_ids() {
+    local registry="$HOME/.local/state/berth/panes" lock id
+    pane_registry_absent && return 0
+    if [[ ! -d "$registry" || ! -r "$registry" || ! -x "$registry" || -L "$registry" ]]; then
+        echo "WARN: cannot inspect Berth launch IDs, skipping reloads" >&2
+        return 1
+    fi
+    for lock in "$registry"/*.lock; do
+        id="${lock##*/}"
+        id="${id%.lock}"
+        [[ "$id" =~ ^w[0-9]+:p[0-9]+$ ]] || continue
+        if jq -e --arg id "$id" 'any(.result.panes[]? | objects; .pane_id == $id)' >/dev/null <<<"$1"; then
+            continue
+        fi
+        if ! pane_inactive "$id"; then
+            echo "WARN: cannot rule out a moved Berth session from $id, skipping reloads" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+main() (
     command -v herdr >/dev/null 2>&1 || exit_with_error "herdr not found on PATH"
     command -v jq    >/dev/null 2>&1 || exit_with_error "jq not found on PATH"
 
@@ -41,7 +75,7 @@ main() {
     # {"error":{"code","message"}} on failure. After `brew upgrade herdr` bumps the CLI
     # past the still-running server, that failure is code "protocol_mismatch" -- catch it
     # and explain the fix instead of leaking raw JSON or silently reloading nothing.
-    local panes_json err_code activity
+    local panes_json err_code
     panes_json="$(herdr pane list 2>&1)" || true
 
     # Reject anything that is not a result/error envelope before touching it.
@@ -73,6 +107,9 @@ save your work first." ;;
     local check_berth=false
     if command -v berth >/dev/null 2>&1; then
         check_berth=true
+        scratch="$(mktemp -d)"
+        trap 'rm -f "$scratch/out" "$scratch/err" && rmdir "$scratch"' EXIT
+        check_launch_ids "$panes_json" || return 0
     elif ! pane_registry_absent; then
         echo "WARN: berth not found on PATH, skipping reloads because pane activity is unknown" >&2
         return 0
@@ -87,16 +124,11 @@ save your work first." ;;
             | .pane_id | strings | select(test("^w[0-9]+:p[0-9]+\\z"))' \
         | while read -r pane; do
             if "$check_berth"; then
-                activity="$(berth pane-activity "$pane" 2>&1)" || activity=unknown
-                case "$activity" in
-                    inactive) ;;
-                    active) continue ;;
-                    *) echo "WARN: unknown Berth activity for $pane, skipping" >&2; continue ;;
-                esac
+                pane_inactive "$pane" || continue
             fi
             herdr pane run "$pane" 'reload' || echo "WARN: could not reload $pane" >&2
         done
-}
+)
 
 # Only dispatch when executed, so tests/bats/herdr_reload_all.bats can source
 # this file to reach main() with stubs on PATH. The dependency checks live inside

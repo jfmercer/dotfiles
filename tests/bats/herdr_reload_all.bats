@@ -188,6 +188,54 @@ STUB
     assert_equal "$(reloaded_panes)" "w1:p5"
 }
 
+@test "only a clean inactive response on stdout authorizes reload" {
+    stub_herdr '{"result":{"panes":[
+        {"pane_id":"w1:p1","agent":null},
+        {"pane_id":"w1:p2","agent":null},
+        {"pane_id":"w1:p3","agent":null},
+        {"pane_id":"w1:p4","agent":null}
+    ]}}'
+    make_stub berth <<'STUB'
+case "$2" in
+    w1:p1) echo inactive >&2 ;;
+    w1:p2) echo inactive; echo warning >&2 ;;
+    w1:p3) echo inactive ;;
+    w1:p4) printf 'inactive\n\n' ;;
+esac
+STUB
+    run "$HRA"
+    assert_success
+    assert_output_contains "unknown Berth activity for w1:p1"
+    assert_output_contains "unknown Berth activity for w1:p2"
+    assert_equal "$(reloaded_panes)" "w1:p3"
+}
+
+@test "an unlisted launch ID may protect a moved pane until Berth confirms inactivity" {
+    stub_herdr '{"result":{"panes":[
+        {"pane_id":"w2:p1","agent":null},
+        {"pane_id":"w2:p2","agent":"codex"}
+    ]}}'
+    mkdir -p "$HOME/.local/state/berth/panes"
+    touch "$HOME/.local/state/berth/panes/"{w1:p1,w2:p2}.lock
+    make_stub berth <<'STUB'
+case "$2" in
+    w1:p1) echo "$LAUNCH_ACTIVITY" ;;
+    w2:p2) echo active ;;
+    *) echo inactive ;;
+esac
+STUB
+    LAUNCH_ACTIVITY=active run "$HRA"
+    assert_success
+    assert_nothing_reloaded
+    assert_output_contains "w1:p1"
+    LAUNCH_ACTIVITY=unknown run "$HRA"
+    assert_success
+    assert_nothing_reloaded
+    LAUNCH_ACTIVITY=inactive run "$HRA"
+    assert_success
+    assert_equal "$(reloaded_panes)" "w2:p1"
+}
+
 @test "only non-agent panes are reloaded" {
     stub_herdr '{"result":{"panes":[
         {"pane_id":"w1:p1","agent":null},

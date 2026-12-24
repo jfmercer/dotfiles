@@ -97,3 +97,21 @@ STUB
     assert_failure
     grep -F '# new build' "$binary"
 }
+
+@test "unexpected entries at either install path survive an aborted install" {
+    mkdir -p "$(dirname "$binary")"
+    ln -s "$home/missing" "$binary"
+    run install_berth
+    assert_failure
+    assert_output_contains "$binary"
+    [ -L "$binary" ]
+
+    mv "$binary" "$home/old-link"
+    receipt="$home/.local/bin/.berth.sha256"
+    mkdir "$receipt"
+    run install_berth
+    assert_failure
+    assert_output_contains "$receipt"
+    [ -d "$receipt" ]
+    [ ! -e "$binary" ]
+}
