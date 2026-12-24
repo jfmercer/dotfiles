@@ -37,6 +37,10 @@ provision() {
     done
 }
 
+policy_email() {
+    "${cm[@]}" execute-template '{{ (fromToml (include (joinPath .chezmoi.destDir ".config/berth/config.toml"))).git.email }}'
+}
+
 seed() {
     mkdir -p -m 700 "$dir"
     printf '%s\n' "$1" > "$policy"
@@ -449,6 +453,7 @@ STUB
 
 @test "personal kit selects portable Git, Zsh, instructions and the TDD skill" {
     provision 'work: false'
+    assert_equal "$(policy_email)" dev@example.org
     kit="$dir/kit"
     key=$("${cm[@]}" execute-template '{{ .signing_key }}')
     gitcfg=(git config --file "$kit/gitconfig")
@@ -483,17 +488,59 @@ STUB
     [ "$(cat "$policy")" = "$disabled" ]
 }
 
+@test "RC1 upgrade adds the configured signer and preserves the activation on repeat" {
+    local key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'
+    local profile=$'work: false\n  email: dev+test@example.org\n  signing_key: '"$key"
+    seed "$active
+
+[signing]
+required = true
+public_key = \"$key\"
+[ssh]
+forward_agent = true"
+    provision "$profile"
+    grep -Fx "activation_id = \"$id\"" "$policy"
+    grep -Fx 'required = true' "$policy"
+    assert_equal "$(policy_email)" dev+test@example.org
+    assert_equal "$(git config --file "$dir/kit/gitconfig" user.email)" dev+test@example.org
+    assert_equal "$(cat "$dir/kit/allowed_signers")" "dev+test@example.org $key"
+    cp "$policy" "$home/upgraded"
+    provision "$profile"
+    cmp "$home/upgraded" "$policy"
+}
+
+@test "missing identity leaves Berth disabled and malformed Git policy blocks refresh" {
+    seed "$disabled"
+    run provision $'work: false\n  git_name: Dev'
+    assert_failure
+    assert_equal "$(cat "$policy")" "$disabled"
+    [ ! -e "$dir/kit" ]
+    for fields in 'email = false' 'email = "*@example.org"' 'email = "dev@example.org", other = true' ''; do
+        seed "$active
+git = { $fields }"
+        cp "$policy" "$home/prior"
+        run provision 'work: false'
+        assert_failure
+        cmp "$home/prior" "$policy"
+        [ ! -e "$dir/kit" ]
+    done
+}
+
 @test "personal refresh updates identity under the same ID and rejects invalid inputs" {
     provision 'work: false'
     cp "$policy" "$home/prior"
-    run provision $'work: false\n  email: "*"'
-    assert_failure
+    for email in '*' '' 'bad..name@example.org' 'dev@.example.org' 'dev@example.'; do
+        run provision "work: false
+  email: \"$email\""
+        assert_failure
+    done
     run provision $'work: false\n  email: dev@example.org\n  signing_key: ssh-ed25519 bad'
     assert_failure
     cmp "$policy" "$home/prior"
     grep -q '^dev@example.org ' "$dir/kit/allowed_signers"
     provision $'work: false\n  email: new@example.org'
-    cmp "$policy" "$home/prior"
+    assert_equal "$(grep '^activation_id' "$policy")" "$(grep '^activation_id' "$home/prior")"
+    assert_equal "$(policy_email)" new@example.org
     grep -q '^new@example.org ' "$dir/kit/allowed_signers"
     assert_equal "$(git config --file "$dir/kit/gitconfig" user.email)" new@example.org
 }

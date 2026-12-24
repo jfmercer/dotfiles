@@ -59,13 +59,24 @@ def valid_key(key):
             and base64.b64encode(raw).decode() == encoded)
 
 
+def valid_email(email):
+    # Berth requires a literal signing principal and rejects empty dot-separated parts.
+    return isinstance(email, str) and re.fullmatch(
+        r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", email)
+
+
 def validated(data, chezmoi):
     p = parse(data, chezmoi)
-    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "ssh", "signing", "workspace"}
+    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "git", "ssh", "signing", "workspace"}
             or type(p.get("schema_version")) is not int or p["schema_version"] != 1
             or type(p.get("enabled")) is not bool or type(p.get("managed", False)) is not bool
             or p["enabled"] != ("activation_id" in p)):
         return None
+    # RC1 managed policies predate [git]. Accept those for upgrade.
+    if "git" in p:
+        git = p["git"]
+        if not isinstance(git, dict) or len(git) != 1 or not valid_email(git.get("email")):
+            return None
     if "ssh" in p:
         ssh = p["ssh"]
         if not isinstance(ssh, dict) or len(ssh) != 1 or type(ssh.get("forward_agent")) is not bool:
@@ -144,7 +155,7 @@ LEGACY = b"Managed by dotfiles for Berth.\n"
 
 def personal_files(name, email, key):
     if (not name or not name.strip() or any(c in name for c in '\\"\n\r')
-            or not email or not re.fullmatch(r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+", email)):
+            or not valid_email(email)):
         raise ValueError("invalid Git name or signer email")
     root = Path(__file__).resolve().parent.parent
     files = {}
@@ -373,6 +384,7 @@ def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email
             raise ValueError("invalid signing_key")
         data = (f'schema_version = 1\nenabled = true\nmanaged = true\n'
                 f'activation_id = "{identifier}"\n'
+                f'\n[git]\nemail = "{email}"\n'
                 f'\n[signing]\nrequired = true\npublic_key = "{key}"\n'
                 '[ssh]\nforward_agent = true\n').encode()
         if previous and "workspace" in previous:
