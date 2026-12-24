@@ -229,6 +229,7 @@ EXTERNALS_YAML = """\
 VERSION_FLOOR = "v2.71.1\n"
 
 FIXTURES = {
+    "scripts/berth-pin.json": "{}\n",
     "install.sh": INSTALL_SH,
     ".github/workflows/ci.yaml": CI_YAML,
     ".github/workflows/deps.yaml": DEPS_YAML,

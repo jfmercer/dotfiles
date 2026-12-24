@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -74,6 +75,7 @@ LOCKFILE = ".github/workflows/actions.lock"
 LINUX = ".chezmoiscripts/linux/run_onchange_before_10_installs.sh.tmpl"
 EXTERNALS = ".chezmoiexternal.yaml"
 INSTALL = "install.sh"
+BERTH = "scripts/berth-pin.json"
 VERSION_FLOOR = ".chezmoiversion"
 
 # --------------------------------------------------------------------------
@@ -334,8 +336,8 @@ def write(rel: str, text: str) -> None:
 def gh_text(*args: str, required: bool = True) -> str:
     """Run `gh api` and return stdout, stripped.
 
-    Note these calls all pass --jq, so gh emits a bare scalar rather than JSON --
-    do not try to json.loads() the result. gh handles auth on both laptop and CI.
+    Calls with --jq emit bare scalars. Berth reads the full release JSON.
+    gh handles auth on both laptop and CI.
 
     required=False is for lookups that may legitimately 404, e.g. asking for the
     newest tag of a repo that has never tagged a release.
@@ -841,8 +843,66 @@ class Row:
         return self.status != "current"
 
 
-def gather(only: set[str]) -> list[Row]:
+def berth_release(tag):
+    if tag and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", tag):
+        raise Problem("berth: expected a version tag such as v1.2.3 or v1.2.3-rc1")
+    endpoint = f"tags/{tag}" if tag else "latest"
+    try:
+        try:
+            release = json.loads(gh_text(f"repos/jfmercer/berth/releases/{endpoint}"))
+        except Problem:
+            if tag:
+                raise
+            return None  # A private release may be invisible to the weekly token.
+        version = release["tag_name"]
+        if release["draft"] or (tag and version != tag) or (
+                not tag and not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version)):
+            raise Problem("berth: unexpected release tag or draft")
+        hashes = {}
+        for asset in release["assets"]:
+            for arch in ("arm64", "amd64"):
+                if asset["name"] != f"berth-{version}-darwin-{arch}":
+                    continue
+                digest = asset["digest"]
+                if arch in hashes or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+                    raise Problem(f"berth: ambiguous or invalid {arch} digest")
+                hashes[arch] = digest[7:]
+        if not hashes:
+            raise Problem("berth: missing Darwin assets")
+        return {"version": version, "sha256": hashes}
+    except (KeyError, TypeError, ValueError) as error:
+        raise Problem("berth: malformed release metadata") from error
+
+
+def berth_row(current, tag):
+    before = current.get("version", "unpublished")
+    pin = berth_release(tag)
+    if not pin:
+        return Row("berth", "VERSION", before, "?", "unverifiable", "check GitHub release access")
+    latest = pin["version"]
+    if before == latest and current != pin:
+        raise Problem("berth: release digests changed under the same tag, review manually")
+    # GitHub's latest stable can predate a deliberately selected candidate.
+    if current and not tag:
+        def core(version):
+            return tuple(map(int, re.findall(r"\d+", version.split("-")[0])))
+        if core(latest) < core(before):
+            return Row("berth", "VERSION", before, latest, "current")
+    if current and not current["sha256"].keys() <= pin["sha256"].keys():
+        raise Problem("berth: release dropped a pinned architecture")
+    row = Row("berth", "VERSION", before, latest, "current" if current == pin else "stale")
+    row.release = pin
+    return row
+
+
+def gather(only: set[str], berth_tag=None) -> list[Row]:
     rows: list[Row] = []
+
+    if not only or "berth" in only:
+        current = json.loads(read(BERTH))
+        # No dependency on an unpublished release in the weekly job.
+        if current or "berth" in only:
+            rows.append(berth_row(current, berth_tag))
 
     for pin in VERSION_PINS:
         if only and pin["name"] not in only:
@@ -960,6 +1020,12 @@ def print_report(rows: list[Row], problems: list[str]) -> None:
 
 def apply_versions(rows: list[Row], dry: bool) -> int:
     changed = 0
+    for row in rows:
+        if row.name == "berth" and row.status == "stale":
+            print(f"  berth: {row.current} -> {row.latest}")
+            if not dry:
+                write(BERTH, json.dumps(row.release, indent=2, sort_keys=True) + "\n")
+            changed += 1
     for pin in VERSION_PINS:
         row = next((r for r in rows if r.name == pin["name"]), None)
         if row is None or not row.actionable:
@@ -1198,6 +1264,7 @@ def main() -> int:
         help="skip per-external confirmation (run --apply unattended)",
     )
     ap.add_argument("--only", action="append", default=[], metavar="NAME", help="restrict to one pin")
+    ap.add_argument("--berth-tag", help="select a specific Berth release, including a candidate")
     ap.add_argument("--accept", action="append", default=[], metavar="NAME", help="accept a CONTENT change")
     ap.add_argument("--self-test", action="store_true", help="verify in-place editing is surgical")
     args = ap.parse_args()
@@ -1210,13 +1277,20 @@ def main() -> int:
         return 1 if n else 0
 
     only = set(args.only)
+    if args.berth_tag:
+        if only and only != {"berth"}:
+            ap.error("--berth-tag selects only berth")
+        only = {"berth"}
     try:
-        rows = gather(only)
+        rows = gather(only, args.berth_tag)
         problems = check_invariants()
     except Problem as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if only == {"berth"} and rows[0].status == "unverifiable":
+        print("unverifiable: berth (check GitHub release access)", file=sys.stderr)
+        return 1
     anchors_rotated = [r for r in rows if r.klass == "ANCHOR" and r.status == "ROTATED"]
 
     if args.check:
@@ -1282,10 +1356,10 @@ def main() -> int:
     if changed == 0:
         print("  nothing to do")
         return 0
-    if not verify_externals():
+    if only != {"berth"} and not verify_externals():
         return 1
     print(f"\nBumped {changed} pin(s). Re-checking...")
-    rows = gather(only)
+    rows = gather(only, args.berth_tag)
     problems = check_invariants()
     print_report(rows, problems)
     return 0
