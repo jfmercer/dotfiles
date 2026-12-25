@@ -34,11 +34,12 @@ if [[ "$3" == install ]]; then
     fi
     cmp -s "$tmp" "$file" && exit 0
     cp "$tmp" "$tmp.saved"
+    # Clear the dump first so a failed invalidation still runs on retry.
+    rm -f "$cache/zcompdump"
     mv "$tmp.saved" "$saved"
     mv "$tmp" "$file"
 else
     [[ -e "$file" || -e "$saved" ]] || exit 0
+    rm -f "$cache/zcompdump"
     rm -f "$file" "$saved"
 fi
-# dot_zshrc reuses a recent dump without checking for new or retired commands.
-rm -f "$cache/zcompdump"

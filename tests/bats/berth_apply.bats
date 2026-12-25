@@ -13,6 +13,7 @@ setup() {
     policy="$HOME/.config/berth/config.toml"
     kit="$HOME/.config/berth/kit"
     completion="$XDG_CACHE_HOME/zsh/completions/_berth"
+    dump="$XDG_CACHE_HOME/zsh/zcompdump"
     binary="$HOME/.local/bin/berth"
     task="$HOME/.local/state/berth/tasks/task.json"
     mkdir -p "$hooks" "${task%/*}"
@@ -98,10 +99,16 @@ assert_retired() {
     [ "$(active_id)" != "$first" ]
 }
 
-@test "reactivation rejects corrupt downloads and kit conflicts without running Berth" {
+prepare_reactivation() {
     apply_profile false
+    retired_id=$(active_id)
     : > "$STUB_LOG"
     apply_profile true
+    assert_retired
+}
+
+@test "reactivation rejects corrupt downloads and kit conflicts without running Berth" {
+    prepare_reactivation
     mv "$binary" "$HOME/previous"
     echo '# corrupt' >> "$ASSET"
     run apply_profile false
@@ -159,23 +166,15 @@ assert_rollback_and_retry() {
 }
 
 @test "a version failure rolls back reactivation and the retry rotates the ID again" {
-    apply_profile false
-    first=$(active_id)
-    : > "$STUB_LOG"
-    apply_profile true
+    prepare_reactivation
     SCHEMA=2 run apply_profile false
     assert_failure
     assert_output_contains 'machine schema'
-    assert_rollback_and_retry "$first" version
+    assert_rollback_and_retry "$retired_id" version
 }
 
 interrupted_reactivation() {
-    local first
-    apply_profile false
-    first=$(active_id)
-    : > "$STUB_LOG"
-    apply_profile true
-    assert_retired
+    prepare_reactivation
 
     REAL_PYTHON="$(command -v python3)"
     export REAL_PYTHON
@@ -185,7 +184,7 @@ exec "$REAL_PYTHON" "$@"
 STUB
     INTERRUPT_DURING="$1" run apply_profile false
     assert_failure
-    assert_rollback_and_retry "$first" "$1"
+    assert_rollback_and_retry "$retired_id" "$1"
 }
 
 @test "termination during version checks stops Berth and retires the failed activation" {
@@ -194,4 +193,35 @@ STUB
 
 @test "termination during completion generation stops Berth and retires the failed activation" {
     interrupted_reactivation 'completion zsh'
+}
+
+@test "failed dump invalidation rolls back reactivation and the retry clears the stale dump" {
+    prepare_reactivation
+
+    mkdir "$dump"
+    run apply_profile false
+    assert_failure
+    assert_output_contains 'zcompdump'
+    rmdir "$dump"
+    echo stale > "$dump"
+    assert_rollback_and_retry "$retired_id" 'completion zsh'
+    [ ! -e "$dump" ]
+}
+
+@test "work retries dump invalidation before retiring the managed completion" {
+    apply_profile false
+    : > "$STUB_LOG"
+    mkdir "$dump"
+    run apply_profile true
+    assert_failure
+    assert_output_contains 'zcompdump'
+    grep -qx 'enabled = false' "$policy"
+    [ ! -s "$STUB_LOG" ]
+    [ -f "$completion" ]
+
+    rmdir "$dump"
+    echo stale > "$dump"
+    apply_profile true
+    assert_retired
+    [ ! -e "$dump" ]
 }
