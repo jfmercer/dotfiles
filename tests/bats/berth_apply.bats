@@ -117,27 +117,60 @@ assert_retired() {
     assert_retired
 }
 
-@test "a version failure rolls back reactivation and the retry rotates the ID again" {
-    apply_profile false
-    first=$(active_id)
-    : > "$STUB_LOG"
+@test "installer cleanup warns without changing the result of reactivation" {
     apply_profile true
-    export SCHEMA=2
+    assert_retired
+    # Leave the download accessible but make recursive removal refuse its parent.
+    make_stub curl <<'STUB'
+stage=$(dirname "${!#}")
+[[ "$stage" == "$HOME/.local/bin/"?* ]] || exit 1
+cat "$ASSET" > "${!#}"
+mv "$stage" "$stage.saved" && ln -s "$stage.saved" "$stage"
+STUB
+    cp "$ASSET" "$HOME/verified"
+    echo '# corrupt' >> "$ASSET"
     run apply_profile false
     assert_failure
-    assert_output_contains 'machine schema'
-    failed=$(cut -d ' ' -f1 "$STUB_LOG")
+    assert_output_contains 'SHA-256 mismatch'
+    assert_output_contains "Review private staging files at $HOME/.local/bin/"
+    assert_retired
+
+    cp "$HOME/verified" "$ASSET"
+    run apply_profile false
+    assert_success
+    assert_output_contains "Review private staging files at $HOME/.local/bin/"
+    assert_active
+}
+
+assert_rollback_and_retry() {
+    local first="$1" failed expected
+    failed=$(head -1 "$STUB_LOG" | cut -d ' ' -f1)
     [[ "$failed" =~ ^[a-f0-9-]{36}$ && "$failed" != "$first" ]]
-    assert_equal "$(stub_calls)" "$failed version"
+    expected="$failed version"
+    if [[ "$2" == 'completion zsh' ]]; then
+        expected+=$'\n'"$failed completion zsh"
+    fi
+    assert_equal "$(stub_calls)" "$expected"
     : > "$STUB_LOG"
     assert_retired
-    unset SCHEMA
     apply_profile false
     assert_active
     [[ "$(active_id)" != "$first" && "$(active_id)" != "$failed" ]]
 }
 
+@test "a version failure rolls back reactivation and the retry rotates the ID again" {
+    apply_profile false
+    first=$(active_id)
+    : > "$STUB_LOG"
+    apply_profile true
+    SCHEMA=2 run apply_profile false
+    assert_failure
+    assert_output_contains 'machine schema'
+    assert_rollback_and_retry "$first" version
+}
+
 interrupted_reactivation() {
+    local first
     apply_profile false
     first=$(active_id)
     : > "$STUB_LOG"
@@ -150,23 +183,9 @@ interrupted_reactivation() {
 echo "$$" > "$HOME/hook.pid"
 exec "$REAL_PYTHON" "$@"
 STUB
-    export INTERRUPT_DURING="$1"
-    run apply_profile false
+    INTERRUPT_DURING="$1" run apply_profile false
     assert_failure
-    grep -qx 'enabled = false' "$policy"
-    failed=$(head -1 "$STUB_LOG" | cut -d ' ' -f1)
-    [[ "$failed" =~ ^[a-f0-9-]{36}$ && "$failed" != "$first" ]]
-    local expected="$failed version"
-    if [[ "$1" == 'completion zsh' ]]; then
-        expected+=$'\n'"$failed completion zsh"
-    fi
-    assert_equal "$(stub_calls)" "$expected"
-    : > "$STUB_LOG"
-    assert_retired
-    unset INTERRUPT_DURING
-    apply_profile false
-    assert_active
-    [[ "$(active_id)" != "$first" && "$(active_id)" != "$failed" ]]
+    assert_rollback_and_retry "$first" "$1"
 }
 
 @test "termination during version checks stops Berth and retires the failed activation" {

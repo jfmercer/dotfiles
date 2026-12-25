@@ -34,8 +34,9 @@ def prepare(home, arch, run=subprocess.check_output):
         return
     if previous and (not receipt.is_file() or receipt.read_text().strip() != previous):
         raise ValueError(f"move the unmanaged or modified binary at {binary} aside first")
-    with tempfile.TemporaryDirectory(dir=binary.parent) as stage:
-        candidate = Path(stage) / "berth"
+    stage = Path(tempfile.mkdtemp(dir=binary.parent))
+    try:
+        candidate = stage / "berth"
         if "BERTH_ARTIFACT" in os.environ:
             shutil.copyfile(os.environ["BERTH_ARTIFACT"], candidate)
         else:
@@ -51,12 +52,18 @@ def prepare(home, arch, run=subprocess.check_output):
 
         def install():
             verify_version(candidate, version, run)
-            record = Path(stage) / "receipt"
+            record = stage / "receipt"
             record.write_text(digest + "\n")
             candidate.replace(binary)
             record.replace(receipt)
 
         yield install
+    finally:
+        # Publication may already have committed, or an install error may be pending.
+        try:
+            shutil.rmtree(stage)
+        except OSError:
+            print(f"Review private staging files at {stage}", file=sys.stderr)
 
 
 def verify_version(binary, version, run):
