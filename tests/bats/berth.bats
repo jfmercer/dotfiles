@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load helpers/stub.bash
+load helpers/berth.bash
 
 setup() {
     command -v chezmoi >/dev/null || skip "chezmoi not installed"
@@ -19,7 +20,8 @@ setup() {
 echo sbx >> "$STUB_LOG"
 exit 1
 STUB
-    cm=("$(command -v chezmoi)" -S "$REPO_ROOT" -D "$home" -c "$config")
+    stage_berth_source "$BATS_TEST_TMPDIR/policy-src"
+    cm=("$(command -v chezmoi)" -S "$BATS_TEST_TMPDIR/policy-src" -D "$home" -c "$config")
 }
 
 render() {
@@ -35,6 +37,10 @@ provision() {
         render "$hook" || return 1
         env PATH="$(only_stubs python3)" bash "$BATS_TEST_TMPDIR/hook" || return 1
     done
+}
+
+policy_email() {
+    "${cm[@]}" execute-template '{{ (fromToml (include (joinPath .chezmoi.destDir ".config/berth/config.toml"))).git.email }}'
 }
 
 seed() {
@@ -233,11 +239,7 @@ setup_darwin_apply() {
 
 setup_berth_apply() {
     setup_darwin_apply "$REPO_ROOT"/.chezmoiscripts/darwin/*_berth.sh.tmpl
-    cp "$REPO_ROOT/.chezmoidata.yaml" "$src/"
-    mkdir -p "$src/scripts" "$src/.agents/skills"
-    cp -R "$REPO_ROOT/scripts/berth-kit" "$src/scripts/"
-    cp -R "$REPO_ROOT/.agents/skills/tdd" "$src/.agents/skills/"
-    cp "$REPO_ROOT/scripts/berth-policy.py" "$src/scripts"
+    stage_berth_source "$src"
 }
 
 @test "real apply revokes before Homebrew and activates only after unrelated setup succeeds" {
@@ -449,6 +451,7 @@ STUB
 
 @test "personal kit selects portable Git, Zsh, instructions and the TDD skill" {
     provision 'work: false'
+    assert_equal "$(policy_email)" dev@example.org
     kit="$dir/kit"
     key=$("${cm[@]}" execute-template '{{ .signing_key }}')
     gitcfg=(git config --file "$kit/gitconfig")
@@ -483,17 +486,59 @@ STUB
     [ "$(cat "$policy")" = "$disabled" ]
 }
 
+@test "RC1 upgrade adds the configured signer and preserves the activation on repeat" {
+    local key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'
+    local profile=$'work: false\n  email: dev+test@example.org\n  signing_key: '"$key"
+    seed "$active
+
+[signing]
+required = true
+public_key = \"$key\"
+[ssh]
+forward_agent = true"
+    provision "$profile"
+    grep -Fx "activation_id = \"$id\"" "$policy"
+    grep -Fx 'required = true' "$policy"
+    assert_equal "$(policy_email)" dev+test@example.org
+    assert_equal "$(git config --file "$dir/kit/gitconfig" user.email)" dev+test@example.org
+    assert_equal "$(cat "$dir/kit/allowed_signers")" "dev+test@example.org $key"
+    cp "$policy" "$home/upgraded"
+    provision "$profile"
+    cmp "$home/upgraded" "$policy"
+}
+
+@test "missing identity leaves Berth disabled and malformed Git policy blocks refresh" {
+    seed "$disabled"
+    run provision $'work: false\n  git_name: Dev'
+    assert_failure
+    assert_equal "$(cat "$policy")" "$disabled"
+    [ ! -e "$dir/kit" ]
+    for fields in 'email = false' 'email = "*@example.org"' 'email = "dev@example.org", other = true' ''; do
+        seed "$active
+git = { $fields }"
+        cp "$policy" "$home/prior"
+        run provision 'work: false'
+        assert_failure
+        cmp "$home/prior" "$policy"
+        [ ! -e "$dir/kit" ]
+    done
+}
+
 @test "personal refresh updates identity under the same ID and rejects invalid inputs" {
     provision 'work: false'
     cp "$policy" "$home/prior"
-    run provision $'work: false\n  email: "*"'
-    assert_failure
+    for email in '*' '' 'bad..name@example.org' 'dev@.example.org' 'dev@example.'; do
+        run provision "work: false
+  email: \"$email\""
+        assert_failure
+    done
     run provision $'work: false\n  email: dev@example.org\n  signing_key: ssh-ed25519 bad'
     assert_failure
     cmp "$policy" "$home/prior"
     grep -q '^dev@example.org ' "$dir/kit/allowed_signers"
     provision $'work: false\n  email: new@example.org'
-    cmp "$policy" "$home/prior"
+    assert_equal "$(grep '^activation_id' "$policy")" "$(grep '^activation_id' "$home/prior")"
+    assert_equal "$(policy_email)" new@example.org
     grep -q '^new@example.org ' "$dir/kit/allowed_signers"
     assert_equal "$(git config --file "$dir/kit/gitconfig" user.email)" new@example.org
 }
@@ -575,20 +620,21 @@ STUB
 
 @test "real apply verifies the binary before publishing new policy fields and can revoke offline" {
     setup_berth_apply
-    cp "$REPO_ROOT/scripts/berth-install.py" "$src/scripts/"
-    echo 'scripts/' > "$src/.chezmoiignore"
-    { printf '{{ $_ := set .chezmoi "os" "darwin" }}{{ $_ := set .chezmoi "arch" "arm64" }}'
-      cat "$REPO_ROOT/.chezmoiscripts/darwin/run_after_97_berth_install.sh.tmpl"
-    } > "$scripts/run_after_97_berth_install.sh.tmpl"
+    hook="$scripts/run_after_99_berth.sh.tmpl"
+    { printf '{{ $_ := set .chezmoi "arch" "arm64" }}'; cat "$hook"; } > "$home/render"
+    mv "$home/render" "$hook"
     seed "$active"
     "${cm[@]}" execute-template --init < "$REPO_ROOT/.chezmoi.yaml.tmpl" > "$config"
     export BERTH_ARTIFACT="$home/candidate"
     cat > "$BERTH_ARTIFACT" <<'SCRIPT'
 #!/bin/sh
-echo 'berth v1.0.0 (machine schema 1)'
+case "$*" in
+    version) echo 'berth v1.0.0 (machine schema 1)' ;;
+    'completion zsh') echo '#compdef berth' ;;
+    *) exit 1 ;;
+esac
 SCRIPT
-    digest=$(shasum -a 256 < "$BERTH_ARTIFACT")
-    printf '{"version":"v1.0.0","sha256":{"arm64":"%s"}}\n' "${digest%% *}" > "$src/scripts/berth-pin.json"
+    pin_berth_artifact "$BERTH_ARTIFACT" v1.0.0 "$src/scripts/berth-pin.json"
     mv "$BERTH_ARTIFACT" "$home/saved"
     run "${apply[@]}"
     assert_failure

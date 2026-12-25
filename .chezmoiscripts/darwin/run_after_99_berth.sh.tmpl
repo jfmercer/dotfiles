@@ -1,4 +1,8 @@
-{{- if and (eq .chezmoi.os "darwin") (deepEqual (get . "work") false) -}}
+{{- if eq .chezmoi.os "darwin" -}}
 #!/bin/sh
-exec python3 -I {{ joinPath .chezmoi.sourceDir "scripts/berth-policy.py" | shellQuote }} activate {{ .chezmoi.destDir | shellQuote }} {{ .chezmoi.executable | shellQuote }} {{ .signing_key | shellQuote }} {{ .git_name | shellQuote }} {{ .email | shellQuote }}
+{{ if deepEqual (get . "work") false -}}
+exec python3 -I {{ joinPath .chezmoi.sourceDir "scripts/berth-policy.py" | shellQuote }} activate {{ .chezmoi.destDir | shellQuote }} {{ .chezmoi.executable | shellQuote }} {{ .signing_key | shellQuote }} {{ .git_name | shellQuote }} {{ .email | shellQuote }} {{ .chezmoi.arch | shellQuote }} {{ .chezmoi.homeDir | shellQuote }}
+{{ else -}}
+exec bash {{ joinPath .chezmoi.sourceDir "scripts/berth-completions.sh" | shellQuote }} {{ .chezmoi.destDir | shellQuote }} {{ .chezmoi.homeDir | shellQuote }} retire
+{{ end -}}
 {{- end -}}

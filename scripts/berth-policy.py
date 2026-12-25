@@ -3,14 +3,17 @@
 
 import argparse
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, suppress
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -59,13 +62,24 @@ def valid_key(key):
             and base64.b64encode(raw).decode() == encoded)
 
 
+def valid_email(email):
+    # Berth requires a literal signing principal and rejects empty dot-separated parts.
+    return isinstance(email, str) and re.fullmatch(
+        r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*", email)
+
+
 def validated(data, chezmoi):
     p = parse(data, chezmoi)
-    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "ssh", "signing", "workspace"}
+    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "git", "ssh", "signing", "workspace"}
             or type(p.get("schema_version")) is not int or p["schema_version"] != 1
             or type(p.get("enabled")) is not bool or type(p.get("managed", False)) is not bool
             or p["enabled"] != ("activation_id" in p)):
         return None
+    # RC1 managed policies predate [git]. Accept those for upgrade.
+    if "git" in p:
+        git = p["git"]
+        if not isinstance(git, dict) or len(git) != 1 or not valid_email(git.get("email")):
+            return None
     if "ssh" in p:
         ssh = p["ssh"]
         if not isinstance(ssh, dict) or len(ssh) != 1 or type(ssh.get("forward_agent")) is not bool:
@@ -144,7 +158,7 @@ LEGACY = b"Managed by dotfiles for Berth.\n"
 
 def personal_files(name, email, key):
     if (not name or not name.strip() or any(c in name for c in '\\"\n\r')
-            or not email or not re.fullmatch(r"[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+", email)):
+            or not valid_email(email)):
         raise ValueError("invalid Git name or signer email")
     root = Path(__file__).resolve().parent.parent
     files = {}
@@ -237,7 +251,55 @@ def retire_kit(directory):
                 path.rmdir()
 
 
-def publish(policy, old, data, files, chezmoi):
+@contextmanager
+def interruptible_activation():
+    # Defer signals across file replacement, rollback registration and child
+    # startup. Only raise asynchronously while we own a child we can reap.
+    cancelled = False
+    waiting = False
+
+    def cancel(signum, frame):
+        nonlocal cancelled
+        if not cancelled:
+            cancelled = True
+            if waiting:
+                raise KeyboardInterrupt
+
+    def run(command, *, text=True, timeout=None):
+        nonlocal waiting
+        if cancelled:
+            raise KeyboardInterrupt
+        # Completion runs Berth as a grandchild. Stop the entire group
+        # before rolling back, even if only the hook received the signal.
+        with subprocess.Popen(command, start_new_session=True, stdout=subprocess.PIPE, text=text) as child:
+            try:
+                waiting = True
+                if cancelled:
+                    raise KeyboardInterrupt
+                output, _ = child.communicate(timeout=timeout)
+            except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                waiting = False
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+                    with suppress(subprocess.TimeoutExpired):
+                        child.wait(timeout=1)
+                    # A descendant may outlive the shell.
+                    os.killpg(child.pid, signal.SIGKILL)
+                raise
+            finally:
+                waiting = False
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+            return output
+
+    with ExitStack() as handlers:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+            previous = signal.signal(sig, cancel)
+            handlers.callback(signal.signal, sig, previous)
+        yield run
+
+
+def publish(policy, old, data, files, chezmoi, finish=None):
     if not validated(data, chezmoi):
         raise ValueError("invalid generated policy")
     changes = kit_changes(policy.parent / "kit", files) if files is not None else {}
@@ -251,7 +313,7 @@ def publish(policy, old, data, files, chezmoi):
         for path, (before, after) in changes.items():
             if before != after:
                 staged[path] = write_private(stage, "new.", after)
-                if before is not None and path != policy:
+                if before is not None and (path != policy or finish):
                     backups[path] = write_private(stage, "old.", before)
         with ExitStack() as rollback:
             if files is not None:
@@ -266,11 +328,13 @@ def publish(policy, old, data, files, chezmoi):
                 if before == after:
                     continue
                 os.replace(staged[path], path)
-                if path != policy:
+                if path != policy or finish:
                     if before is None:
                         rollback.callback(path.unlink, missing_ok=True)
                     else:
                         rollback.callback(os.replace, backups[path], path)
+            if finish:
+                finish()
             rollback.pop_all()
     finally:
         try:
@@ -312,7 +376,20 @@ def confirm_adoption(policy):
         raise ValueError("adoption cancelled")
 
 
-def provision(home, action, chezmoi, *, key=None, name=None, email=None):
+@dataclass(frozen=True)
+class Identity:
+    key: str
+    name: str
+    email: str
+
+
+@dataclass(frozen=True)
+class Installation:
+    arch: str
+    host_home: str
+
+
+def provision(home, action, chezmoi, *, identity=None, installation=None):
     activate = action != "revoke"
     adopt = action == "adopt"
     directory = home / ".config/berth"
@@ -338,7 +415,7 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
                   b'{{ list .signing_key .git_name .email | toJson }}{{ end }}')
         if not profile:
             raise ValueError("adoption requires a personal Mac with Boolean work: false")
-        key, name, email = json.loads(profile)
+        identity = Identity(*json.loads(profile))
     # Berth writers lock the directory because publication replaces the file.
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -348,12 +425,13 @@ def provision(home, action, chezmoi, *, key=None, name=None, email=None):
             raise ValueError("Berth policy is locked by another writer") from None
         if not checked(directory, directory=True) or not os.path.samestat(os.fstat(fd), directory.stat()):
             raise ValueError("Berth directory changed during apply")
-        reconcile(home, directory, activate, chezmoi, confirmed=confirmed, key=key, name=name, email=email)
+        reconcile(home, directory, activate, chezmoi, confirmed=confirmed,
+                  identity=identity, installation=installation)
     finally:
         os.close(fd)
 
 
-def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email):
+def reconcile(home, directory, activate, chezmoi, *, confirmed, identity, installation):
     policy = directory / "config.toml"
     old = read(policy)
     previous = validated(old, chezmoi) if old is not None else None
@@ -369,17 +447,41 @@ def reconcile(home, directory, activate, chezmoi, *, confirmed, key, name, email
             raise ValueError("standalone config.toml requires explicit adoption")
         else:
             identifier = (previous or {}).get("activation_id") or uuid.uuid4()
+        key, email = identity.key, identity.email
         if not valid_key(key):
             raise ValueError("invalid signing_key")
         data = (f'schema_version = 1\nenabled = true\nmanaged = true\n'
                 f'activation_id = "{identifier}"\n'
+                f'\n[git]\nemail = "{email}"\n'
                 f'\n[signing]\nrequired = true\npublic_key = "{key}"\n'
                 '[ssh]\nforward_agent = true\n').encode()
         if previous and "workspace" in previous:
             workspace = json.dumps(previous["workspace"]["directory"], ensure_ascii=False)
             data += f'\n[workspace]\ndirectory = {workspace}\n'.encode()
-        files = personal_files(name=name, email=email, key=key)
-        publish(policy, old, data, files, chezmoi)
+        files = personal_files(name=identity.name, email=email, key=key)
+        if confirmed is not None:
+            publish(policy, old, data, files, chezmoi)
+            return
+
+        # Stage the trusted bytes first. Version and static completion do not
+        # acquire the policy lock. Keep it through both so revocation cannot
+        # race execution.
+        scripts = Path(__file__).parent
+        prepare = runpy.run_path(str(scripts / "berth-install.py"))["prepare"]
+        try:
+            with interruptible_activation() as run, prepare(home, installation.arch, run) as install:
+                active = previous and previous["enabled"]
+                if active:
+                    install()
+
+                def finish():
+                    if not active:
+                        install()
+                    run(["bash", scripts / "berth-completions.sh", home, installation.host_home, "install"])
+
+                publish(policy, old, data, files, chezmoi, finish)
+        except (TypeError, KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+            raise ValueError(f"Berth installation failed. {error}") from error
         return
 
     # Leave valid disabled files byte-for-byte intact, including standalone ones.
@@ -406,7 +508,7 @@ if __name__ == "__main__":
         hook.add_argument("home", type=Path)
         hook.add_argument("chezmoi")
         if name == "activate":
-            for field in ("key", "name", "email"):
+            for field in ("key", "name", "email", "arch", "host_home"):
                 hook.add_argument(field)
     args = parser.parse_args()
     os.umask(0o077)
@@ -414,8 +516,12 @@ if __name__ == "__main__":
         if args.action == "adopt":
             require_personal_mac()
             provision(Path.home(), args.action, "chezmoi")
+        elif args.action == "activate":
+            provision(args.home, args.action, args.chezmoi,
+                      identity=Identity(args.key, args.name, args.email),
+                      installation=Installation(args.arch, args.host_home))
         else:
-            provision(**vars(args))
+            provision(args.home, args.action, args.chezmoi)
     except KeyboardInterrupt:
         sys.exit("Berth operation interrupted")
     except (ValueError, OSError, subprocess.SubprocessError) as error:

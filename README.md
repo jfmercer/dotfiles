@@ -60,15 +60,17 @@ never restarted automatically.
 At the end of a personal Mac apply, chezmoi stages a private kit under
 `~/.config/berth/kit/` before publishing `~/.config/berth/config.toml`.
 The policy explicitly permits SSH agent forwarding and requires signing
-with the shared public `signing_key`. Berth versions without signing support
-may block launch. Routine applies retain the activation ID.
+with the shared public `signing_key`. Chezmoi uses the same `email` for
+[`git.email` in machine policy](https://github.com/jfmercer/berth/blob/master/docs/configuration.md),
+the kit's `gitconfig` and `allowed_signers`. If the address is missing or
+invalid, correct `data.email` in `~/.config/chezmoi/chezmoi.yaml` and run
+`chezmoi apply` again. Reapplying adds the missing signer email to RC1
+managed policies and retains the activation ID. Berth versions without
+signing support may block launch.
 
-The current [Berth schema](https://github.com/jfmercer/berth/blob/master/docs/configuration.md)
-accepts signing and forwarding. Git identity and preferences live in the
-kit's `gitconfig`, with matching `allowed_signers` for the guest's
-`~/.config/git/allowed_signers`. The kit also includes `aliases.zsh`,
-portable `AGENTS.md` instructions and the TDD skill. Applying stages these
-files locally. Guest installation depends on Berth support.
+The kit includes `allowed_signers` for the guest's `~/.config/git/allowed_signers`,
+`aliases.zsh`, portable `AGENTS.md` instructions and the TDD skill. Applying
+stages these files locally. Guest installation depends on Berth support.
 
 The private `.dotfiles-managed` manifest records the last installed file
 hashes. A local edit or a collision blocks refresh. Save your changes
@@ -82,13 +84,15 @@ and 0600 for files if apply reports permission errors.
 
 ### Install or roll back Berth
 
-Until the first release, `scripts/berth-pin.json` contains `{}`. Personal Macs can provision policy offline in this state. A failed download or verification with a configured pin stops apply before new policy fields are published. Work and unclassified Macs revoke independently of the pin.
+Until the first release, `scripts/berth-pin.json` contains `{}`. Personal Macs can provision policy offline in this state. A failed download or SHA-256 check stops apply before policy publication. Work and unclassified Macs revoke independently of the pin.
 
 Use `bin/bump-deps --only berth --apply` for the latest stable release or `bin/bump-deps --berth-tag TAG --apply` for a specific release candidate. The latter also permits deliberate downgrades. Review the recorded SHA-256 digests against the build record before applying. The release tag must match the executable version. Upload raw `berth-TAG-darwin-arm64` or `berth-TAG-darwin-amd64` assets for each supported Mac architecture. After the first pin, the weekly job checks stable updates. If GitHub cannot return the release metadata, it reports Berth as unverifiable.
 
 Keep private candidates in a disposable checkout. The GitHub CLI needs read access for pin updates. Ordinary installs and CI expect public assets. To install an already downloaded artifact offline, set `BERTH_ARTIFACT` to its absolute path for `chezmoi apply`. The same digest, version and machine schema checks apply. For a local development test, set `version` in the disposable pin to the exact build version and map the architecture under `sha256` to the trusted build digest.
 
-Installation stages the executable next to `~/.local/bin/berth`, verifies its digest before running `version`, and replaces it atomically. An exact match needs no network or Go. Move an unmanaged or edited binary aside before retrying. The adjacent `.berth.sha256` records the last install. To roll back, restore the earlier reviewed pin **and compatible policy templates** together, then reapply. Keep task data and clones intact. An older binary can skip newer tasks. Never restore a retired activation ID.
+Installation stages the executable next to `~/.local/bin/berth`, verifies its digest before running `version`, and replaces it atomically. For an already active Mac, the installer checks the version and machine schema before publishing new policy fields. For a fresh activation or a return from work mode, the final hook publishes the kit and active policy before invoking Berth, including for version checks and Zsh completion generation. A failed check or generation restores the prior policy and kit under the policy lock. A retry after revocation issues another fresh ID.
+
+An exact match needs no network or Go. Move an unmanaged or edited binary aside before retrying. The adjacent `.berth.sha256` records the last install. To roll back, restore the earlier reviewed pin **and compatible policy templates** together, then reapply. Keep task data and clones intact. An older binary can skip newer tasks. Never restore a retired activation ID.
 
 ### Adopt standalone Berth settings
 
