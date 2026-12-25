@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 load helpers/stub.bash
+load helpers/berth.bash
 
 setup() {
     setup_sandbox
@@ -19,8 +20,7 @@ artifact() {
 echo "\$*" >> "\$STUB_LOG"
 echo "berth $1 (machine schema ${2:-1})"
 SCRIPT
-    digest=$(shasum -a 256 < "$BERTH_ARTIFACT")
-    printf '{"version":"%s","sha256":{"arm64":"%s"}}\n' "$1" "${digest%% *}" > "$pin"
+    pin_berth_artifact "$BERTH_ARTIFACT" "$1" "$pin"
 }
 
 install_berth() {

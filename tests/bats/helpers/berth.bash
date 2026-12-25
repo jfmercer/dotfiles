@@ -8,3 +8,9 @@ stage_berth_source() {
     echo '{}' > "$source/scripts/berth-pin.json"
     printf 'scripts/\n.agents/\n' > "$source/.chezmoiignore"
 }
+
+pin_berth_artifact() {
+    local digest
+    digest=$(shasum -a 256 < "$1")
+    printf '{"version":"%s","sha256":{"arm64":"%s"}}\n' "$2" "${digest%% *}" > "$3"
+}

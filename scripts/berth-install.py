@@ -13,7 +13,7 @@ import tempfile
 
 
 @contextmanager
-def prepare(home, arch):
+def prepare(home, arch, run=subprocess.check_output):
     pin = json.loads(Path(__file__).with_name("berth-pin.json").read_text())
     if pin == {}:
         yield lambda: None
@@ -30,7 +30,7 @@ def prepare(home, arch):
             raise ValueError(f"move the unexpected entry at {path} aside")
     previous = hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None
     if previous == digest:
-        yield lambda: verify_version(binary, version)
+        yield lambda: verify_version(binary, version, run)
         return
     if previous and (not receipt.is_file() or receipt.read_text().strip() != previous):
         raise ValueError(f"move the unmanaged or modified binary at {binary} aside first")
@@ -41,16 +41,16 @@ def prepare(home, arch):
         else:
             url = (f"https://github.com/jfmercer/berth/releases/download/{version}/"
                    f"berth-{version}-darwin-{arch}")
-            subprocess.run([
+            run([
                 "curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--connect-timeout", "15",
                 url, "--output", candidate,
-            ], check=True)
+            ])
         if hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
             raise ValueError("SHA-256 mismatch")
         candidate.chmod(0o755)
 
         def install():
-            verify_version(candidate, version)
+            verify_version(candidate, version, run)
             record = Path(stage) / "receipt"
             record.write_text(digest + "\n")
             candidate.replace(binary)
@@ -59,8 +59,8 @@ def prepare(home, arch):
         yield install
 
 
-def verify_version(binary, version):
-    actual = subprocess.check_output([binary, "version"], text=True, timeout=15).strip()
+def verify_version(binary, version, run):
+    actual = run([binary, "version"], text=True, timeout=15).strip()
     if actual != f"berth {version} (machine schema 1)":
         raise ValueError("unexpected executable version or machine schema")
 

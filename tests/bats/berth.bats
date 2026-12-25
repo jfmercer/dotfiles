@@ -634,8 +634,7 @@ case "$*" in
     *) exit 1 ;;
 esac
 SCRIPT
-    digest=$(shasum -a 256 < "$BERTH_ARTIFACT")
-    printf '{"version":"v1.0.0","sha256":{"arm64":"%s"}}\n' "${digest%% *}" > "$src/scripts/berth-pin.json"
+    pin_berth_artifact "$BERTH_ARTIFACT" v1.0.0 "$src/scripts/berth-pin.json"
     mv "$BERTH_ARTIFACT" "$home/saved"
     run "${apply[@]}"
     assert_failure

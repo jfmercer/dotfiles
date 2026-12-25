@@ -35,6 +35,11 @@ if ! grep -qx 'enabled = true' "$policy" || ! grep -qx 'managed = true' "$policy
     id=inactive
 fi
 echo "$id $*" >> "$STUB_LOG"
+if [[ "$*" == "${INTERRUPT_DURING:-}" ]]; then
+    kill -TERM "$(cat "$HOME/hook.pid")" || exit 1
+    sleep 1
+    echo survived >> "$STUB_LOG"
+fi
 case "$*" in
     version) echo "berth v1.0.0 (machine schema ${SCHEMA:-1})" ;;
     'completion zsh') echo '#compdef berth' ;;
@@ -42,8 +47,7 @@ case "$*" in
 esac
 STUB
     cp "$STUB_BIN/berth" "$ASSET"
-    digest=$(shasum -a 256 < "$ASSET")
-    printf '{"version":"v1.0.0","sha256":{"arm64":"%s"}}\n' "${digest%% *}" > "$src/scripts/berth-pin.json"
+    pin_berth_artifact "$ASSET" v1.0.0 "$src/scripts/berth-pin.json"
 }
 
 apply_profile() {
@@ -131,4 +135,44 @@ assert_retired() {
     apply_profile false
     assert_active
     [[ "$(active_id)" != "$first" && "$(active_id)" != "$failed" ]]
+}
+
+interrupted_reactivation() {
+    apply_profile false
+    first=$(active_id)
+    : > "$STUB_LOG"
+    apply_profile true
+    assert_retired
+
+    REAL_PYTHON="$(command -v python3)"
+    export REAL_PYTHON
+    make_stub python3 <<'STUB'
+echo "$$" > "$HOME/hook.pid"
+exec "$REAL_PYTHON" "$@"
+STUB
+    export INTERRUPT_DURING="$1"
+    run apply_profile false
+    assert_failure
+    grep -qx 'enabled = false' "$policy"
+    failed=$(head -1 "$STUB_LOG" | cut -d ' ' -f1)
+    [[ "$failed" =~ ^[a-f0-9-]{36}$ && "$failed" != "$first" ]]
+    local expected="$failed version"
+    if [[ "$1" == 'completion zsh' ]]; then
+        expected+=$'\n'"$failed completion zsh"
+    fi
+    assert_equal "$(stub_calls)" "$expected"
+    : > "$STUB_LOG"
+    assert_retired
+    unset INTERRUPT_DURING
+    apply_profile false
+    assert_active
+    [[ "$(active_id)" != "$first" && "$(active_id)" != "$failed" ]]
+}
+
+@test "termination during version checks stops Berth and retires the failed activation" {
+    interrupted_reactivation version
+}
+
+@test "termination during completion generation stops Berth and retires the failed activation" {
+    interrupted_reactivation 'completion zsh'
 }
