@@ -70,7 +70,7 @@ def valid_email(email):
 
 def validated(data, chezmoi):
     p = parse(data, chezmoi)
-    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "git", "ssh", "signing", "workspace"}
+    if (p.keys() - {"schema_version", "managed", "enabled", "activation_id", "git", "ssh", "signing", "workspace", "agents"}
             or type(p.get("schema_version")) is not int or p["schema_version"] != 1
             or type(p.get("enabled")) is not bool or type(p.get("managed", False)) is not bool
             or p["enabled"] != ("activation_id" in p)):
@@ -89,6 +89,15 @@ def validated(data, chezmoi):
         if (not isinstance(signing, dict) or len(signing) != 2
                 or signing.get("required") is not True or not valid_key(signing.get("public_key"))
                 or not p.get("ssh", {}).get("forward_agent")):
+            return None
+    if "agents" in p:
+        agents = p["agents"]
+        if not isinstance(agents, dict) or set(agents) != {"codex"}:
+            return None
+        codex = agents["codex"]
+        if (not isinstance(codex, dict) or set(codex) != {"integrations"}
+                or type(codex["integrations"]) is not bool
+                or (codex["integrations"] and "signing" not in p)):
             return None
     if "workspace" in p:
         workspace = p["workspace"]
@@ -387,6 +396,7 @@ class Identity:
 class Installation:
     arch: str
     host_home: str
+    codex_integrations: bool
 
 
 def provision(home, action, chezmoi, *, identity=None, installation=None):
@@ -450,9 +460,10 @@ def reconcile(home, directory, activate, chezmoi, *, confirmed, identity, instal
         key, email = identity.key, identity.email
         if not valid_key(key):
             raise ValueError("invalid signing_key")
+        opt_in = "agents.codex.integrations = true\n" if installation and installation.codex_integrations else ""
         data = (f'schema_version = 1\nenabled = true\nmanaged = true\n'
                 f'activation_id = "{identifier}"\n'
-                f'\n[git]\nemail = "{email}"\n'
+                f'{opt_in}\n[git]\nemail = "{email}"\n'
                 f'\n[signing]\nrequired = true\npublic_key = "{key}"\n'
                 '[ssh]\nforward_agent = true\n').encode()
         if previous and "workspace" in previous:
@@ -508,6 +519,7 @@ if __name__ == "__main__":
         hook.add_argument("home", type=Path)
         hook.add_argument("chezmoi")
         if name == "activate":
+            hook.add_argument("--codex-integrations", action="store_true")
             for field in ("key", "name", "email", "arch", "host_home"):
                 hook.add_argument(field)
     args = parser.parse_args()
@@ -519,7 +531,7 @@ if __name__ == "__main__":
         elif args.action == "activate":
             provision(args.home, args.action, args.chezmoi,
                       identity=Identity(args.key, args.name, args.email),
-                      installation=Installation(args.arch, args.host_home))
+                      installation=Installation(args.arch, args.host_home, args.codex_integrations))
         else:
             provision(args.home, args.action, args.chezmoi)
     except KeyboardInterrupt:

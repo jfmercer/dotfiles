@@ -656,3 +656,23 @@ SCRIPT
     grep -qx 'enabled = true' "$policy"
     [ ! -e "$home/.local/bin/berth" ]
 }
+
+@test "managed Codex integrations need explicit personal opt-in and survive reapply" {
+    personal=$'work: false\n  email: dev@example.org\n  berth_codex_integrations: '
+    provision 'work: false'
+    cp "$policy" "$home/default"
+    run grep -q integrations "$policy"
+    [ "$status" -eq 1 ]
+    provision "${personal}true"
+    grep -Fqx 'agents.codex.integrations = true' "$policy"
+    cp "$policy" "$home/opt-in"
+    provision "${personal}true"
+    cmp "$home/opt-in" "$policy"
+    provision "${personal}false"
+    cmp "$home/default" "$policy"
+    provision "${personal}\"true\""
+    cmp "$home/default" "$policy"
+    provision "${personal}true"
+    provision $'work: true\n  berth_codex_integrations: true'
+    [ "$(cat "$policy")" = "$disabled" ]
+}
