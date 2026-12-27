@@ -68,6 +68,23 @@ invalid, correct `data.email` in `~/.config/chezmoi/chezmoi.yaml` and run
 managed policies and retains the activation ID. Berth versions without
 signing support may block launch.
 
+### Enable Berth Codex integrations
+
+On a personal Mac with a compatible Berth build (v0.1.0-rc4 or later),
+set `berth_codex_integrations: true` under `data` in your private chezmoi
+config. Review [one-time setup and credential scope](https://github.com/jfmercer/berth/blob/master/docs/operations.md#codex-integrations)
+first. Every new Codex task can use Linear, GitHub SSH and the existing
+GitHub CLI login across repositories. The signing key does not restrict
+other forwarded identities. Only Boolean true enables this setting.
+
+After applying, confirm `agents.codex.integrations=true` with
+`berth config show`. Run `berth codex` in a main checkout. Before removing
+the opt-in or downgrading, recover work, verify restores, stop integrated
+guests and retire their Docker bindings. Removing the setting alone
+blocks integrated recovery and leaves existing credentials active.
+
+### Berth kit staging
+
 The kit includes `allowed_signers` for the guest's `~/.config/git/allowed_signers`,
 `aliases.zsh`, portable `AGENTS.md` instructions and the TDD skill. Applying
 stages these files locally. Guest installation depends on Berth support.
