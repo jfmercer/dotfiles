@@ -1,0 +1,6 @@
+#!/bin/bash
+# Bootstrap clones the branch again. Only change that disposable source.
+set -eu
+[[ "$PWD" -ef "$HOME/.local/share/chezmoi" ]] || exit 0
+source tests/bats/helpers/berth.bash
+pin_berth_artifact "$BERTH_ARTIFACT" v0.0.0-ci scripts/berth-pin.json

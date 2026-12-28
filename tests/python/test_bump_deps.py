@@ -16,6 +16,7 @@ import contextlib
 import io
 import os
 import unittest
+from unittest.mock import patch
 
 from helper import (
     ALL_REGISTRIES,
@@ -617,6 +618,20 @@ class Report(unittest.TestCase):
         bump_deps.head_sha = lambda repo: head or FIXTURE_HEADS[repo]
         bump_deps.nearest_tag = lambda repo: tag if tag is not None else "0.14.0"
         bump_deps.ahead_by = lambda repo, sha: ahead
+
+    def test_public_check_and_apply_leave_private_pin_for_berth(self):
+        self._stub_github(latest={"twpayne/chezmoi": "v2.99.0"})
+        pin = '{"version":"v1.0.0","sha256":{"arm64":"' + "a" * 64 + '"}}'
+        with fixture_repo(**{bump_deps.BERTH: pin}) as repo:
+            for flags, expected in [(["--check"], 1), (["--apply", "-y"], 0)]:
+                output = io.StringIO()
+                with patch("sys.argv", ["bump-deps", "--public-only", *flags]), \
+                        patch.object(bump_deps, "verify_externals", return_value=True), \
+                        contextlib.redirect_stdout(output):
+                    self.assertEqual(bump_deps.main(), expected)
+                self.assertIn("Berth checked separately", output.getvalue())
+                self.assertIn("v2.99.0", output.getvalue())
+                self.assertEqual(read(repo, bump_deps.BERTH), pin)
 
     def test_everything_current_is_reported_as_current(self):
         self._stub_github()

@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          python3 bin/bump-deps --check > /tmp/report.txt 2>&1
+          python3 bin/bump-deps --check --public-only > /tmp/report.txt 2>&1
           rc=$?
           set -e
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -74,7 +74,7 @@ jobs:
           # anything nor checked anything -- and would then close last week's
           # issue on the strength of a report that does not exist.
           if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then
-            echo "::error::bin/bump-deps --check exited $rc; the output above is an error, not a staleness report"
+            echo "::error::bin/bump-deps --check --public-only exited $rc; the output above is an error, not a staleness report"
             exit "$rc"
           fi
 
@@ -119,7 +119,7 @@ jobs:
           # the compound command rather than repeated on each echo.
           # shellcheck disable=SC2016
           {
-            echo "\`bin/bump-deps --check\` found pins that \`--apply\` will not touch, on $(date -u +%Y-%m-%d)."
+            echo "\`bin/bump-deps --check --public-only\` found pins that \`--apply\` will not touch, on $(date -u +%Y-%m-%d)."
             echo
             echo '```'
             cat /tmp/report.txt
@@ -174,10 +174,11 @@ jobs:
           RC: ${{ steps.check.outputs.rc }}
         run: |
           if [ "$RC" = "0" ]; then
-            comment="All pins current; closing."
+            comment="All public pins are current. Closing."
           else
-            comment="Nothing here needs a human decision; the routine bumps are in a pull request. Closing."
+            comment="Routine public dependency bumps are in a pull request. Closing."
           fi
+          comment="$comment Private Berth CI checks Berth separately."
           existing=$(gh issue list --state open --label dependencies \
                        --json number --jq '.[0].number' 2>/dev/null || true)
           if [ -n "$existing" ] && [ "$existing" != "null" ]; then
@@ -223,7 +224,7 @@ jobs:
           # ~/.local/share/chezmoi rather than this checkout, so it would verify
           # the wrong tree. The `apply` job in CI fetches every external against
           # its new checksum for real, on the PR this creates.
-          python3 bin/bump-deps --apply -y 2>&1 | tee /tmp/apply.txt
+          python3 bin/bump-deps --apply -y --public-only 2>&1 | tee /tmp/apply.txt
 
           # A pin that goes current between `--check` and `--apply`, or an
           # external that could not be fetched, leaves nothing to push. Not an
@@ -315,7 +316,7 @@ jobs:
 
           # shellcheck disable=SC2016
           {
-            echo "\`bin/bump-deps --apply -y\`, run by \`.github/workflows/deps.yaml\` on $(date -u +%Y-%m-%d)."
+            echo "\`bin/bump-deps --apply -y --public-only\`, run by \`.github/workflows/deps.yaml\` on $(date -u +%Y-%m-%d)."
             echo
             echo '### What was stale'
             echo
