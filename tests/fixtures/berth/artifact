@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$*" in
+    version) echo 'berth v0.0.0-ci (machine schema 1)' ;;
+    'completion zsh') echo '#compdef berth' ;;
+    *) exit 1 ;;
+esac

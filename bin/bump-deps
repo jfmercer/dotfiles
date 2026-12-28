@@ -895,10 +895,10 @@ def berth_row(current, tag):
     return row
 
 
-def gather(only: set[str], berth_tag=None) -> list[Row]:
+def gather(only: set[str], berth_tag=None, *, public_only=False) -> list[Row]:
     rows: list[Row] = []
 
-    if not only or "berth" in only:
+    if not public_only and (not only or "berth" in only):
         current = json.loads(read(BERTH))
         # No dependency on an unpublished release in the weekly job.
         if current or "berth" in only:
@@ -1264,6 +1264,7 @@ def main() -> int:
         help="skip per-external confirmation (run --apply unattended)",
     )
     ap.add_argument("--only", action="append", default=[], metavar="NAME", help="restrict to one pin")
+    ap.add_argument("--public-only", action="store_true", help="leave private Berth checks to Berth CI")
     ap.add_argument("--berth-tag", help="select a specific Berth release, including a candidate")
     ap.add_argument("--accept", action="append", default=[], metavar="NAME", help="accept a CONTENT change")
     ap.add_argument("--self-test", action="store_true", help="verify in-place editing is surgical")
@@ -1277,12 +1278,16 @@ def main() -> int:
         return 1 if n else 0
 
     only = set(args.only)
+    if args.public_only:
+        if args.berth_tag or "berth" in only:
+            ap.error("--public-only excludes berth")
+        print("Berth checked separately in private Berth CI")
     if args.berth_tag:
         if only and only != {"berth"}:
             ap.error("--berth-tag selects only berth")
         only = {"berth"}
     try:
-        rows = gather(only, args.berth_tag)
+        rows = gather(only, args.berth_tag, public_only=args.public_only)
         problems = check_invariants()
     except Problem as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1300,7 +1305,7 @@ def main() -> int:
         for p in problems:
             print(f"invariant: {p}")
         if not stale and not problems:
-            print("all pins current")
+            print("all public pins current" if args.public_only else "all pins current")
         return 1 if (stale or problems) else 0
 
     # In --apply mode the table is reprinted at the end; showing it twice for 21
@@ -1359,7 +1364,7 @@ def main() -> int:
     if only != {"berth"} and not verify_externals():
         return 1
     print(f"\nBumped {changed} pin(s). Re-checking...")
-    rows = gather(only, args.berth_tag)
+    rows = gather(only, args.berth_tag, public_only=args.public_only)
     problems = check_invariants()
     print_report(rows, problems)
     return 0

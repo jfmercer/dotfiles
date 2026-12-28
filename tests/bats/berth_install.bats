@@ -108,3 +108,18 @@ STUB
     [ -d "$receipt" ]
     [ ! -e "$binary" ]
 }
+
+@test "missing bytes and a mismatched executable version leave no install or receipt" {
+    pin_berth_artifact "$BERTH_ARTIFACT" v2.0.0 "$pin"
+    run install_berth
+    assert_failure
+    assert_output_contains 'unexpected executable version'
+    [ ! -e "$binary" ]
+    [ ! -e "${binary%/*}/.berth.sha256" ]
+
+    export BERTH_ARTIFACT="$home/absent"
+    run install_berth
+    assert_failure
+    [ ! -e "$binary" ]
+    [ ! -e "${binary%/*}/.berth.sha256" ]
+}

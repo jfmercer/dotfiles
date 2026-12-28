@@ -103,16 +103,24 @@ and 0600 for files if apply reports permission errors.
 
 ### Install or roll back Berth
 
-The first stable pin in `scripts/berth-pin.json` targets a personal Apple Silicon MacBook Air. Berth v0.1.0 is private and has no Intel asset. The installer's public download URL cannot fetch it. For an approved rollout, save the previous verified executable, receipt and compatible policy first. Download both files with an authenticated GitHub CLI.
+The first stable pin in `scripts/berth-pin.json` targets a personal Apple Silicon MacBook Air. Berth v0.1.0 is private and has no Intel asset. The installer's public download URL cannot fetch it. For an approved rollout, save the previous verified executable, receipt and compatible policy first. Before running the bootstrap script, confirm `uname -m` prints `arm64`. Install Xcode Command Line Tools (`xcode-select --install`) and wait for setup to finish. For an authenticated download, install [GitHub CLI](https://cli.github.com/) and Go (for `go version -m`) first. Use an account with read access to private Berth. Run `gh auth login --hostname github.com` if needed, then confirm access with `gh repo view jfmercer/berth`.
 
 ```sh
 dir=$(mktemp -d) &&
   gh release download v0.1.0 --repo jfmercer/berth --dir "$dir"
 ```
 
-Follow the [release record](https://github.com/jfmercer/berth/blob/master/docs/v0.1.0.md#distribution-and-rollback) before execution. Check the stable tag target, release and asset IDs, sizes, both trusted digests, signature and build revision. Stop on any mismatch.
+Follow the [release record](https://github.com/jfmercer/berth/blob/69e02282c0e658b6ab8299af451e8a74a38228dc/docs/v0.1.0.md#distribution-and-rollback) before execution. Check the stable tag target, release and asset IDs, sizes, both trusted digests, signature and build revision. Stop on any mismatch.
 
-For a fresh bootstrap, export `BERTH_ARTIFACT="$dir/berth-v0.1.0-darwin-arm64"` in the shell running the installer. For an existing checkout with the approved pin, run
+Alternatively, verify the download on a trusted Mac with access, then transfer the verified binary privately. Set `dir` to its absolute containing directory on the new Mac. Both routes require this local check against the reviewed pin. Stop if it fails.
+
+```sh
+file="$dir/berth-v0.1.0-darwin-arm64"
+printf '%s  %s\n' c4b23850de2622ebd673967c2a65070dceb37cf1cc65b225e533a02803de5437 "$file" |
+  shasum -a 256 -c - && export BERTH_ARTIFACT="$file"
+```
+
+Run the [bootstrap](#getting-started) in that same shell, selecting personal use. Only Berth installation is offline. Bootstrap still needs network access for other dependencies. For an existing checkout with the approved pin, run
 
 ```sh
 BERTH_ARTIFACT="$dir/berth-v0.1.0-darwin-arm64" chezmoi apply
@@ -122,7 +130,7 @@ Check `berth version` for `berth v0.1.0 (machine schema 1)`, then run `berth con
 
 Keep private candidates in a disposable checkout. For a development build there, set `version` to its exact version and map the architecture under `sha256` to the trusted build digest.
 
-Use `bin/bump-deps --only berth --apply` for the latest stable release or `bin/bump-deps --berth-tag TAG --apply` for a specific release, including candidates and deliberate downgrades. Review the recorded SHA-256 digests against the build record before applying. The release tag must match the executable version. The weekly job reports Berth as unverifiable when its token cannot read the private release.
+Use `bin/bump-deps --only berth --apply` for the latest stable release or `bin/bump-deps --berth-tag TAG --apply` for a specific release, including candidates and deliberate downgrades. Review the recorded SHA-256 digests against the build record before applying. The release tag must match the executable version. Both weekly Dotfiles commands use `--public-only`. Private Berth CI compares the public master pin with stable release metadata weekly and reports drift or lookup failures there. Public macOS installation jobs use a disposable fixture and matching test pin.
 
 Installation stages the executable next to `~/.local/bin/berth`, verifies its digest before running `version`, and replaces it atomically. For an already active Mac, the installer checks the version and machine schema before publishing new policy fields. For a fresh activation or a return from work mode, the final hook publishes the kit and active policy before invoking Berth, including for version checks and Zsh completion generation. A failed check or generation restores the prior policy and kit under the policy lock. A retry after revocation issues another fresh ID.
 

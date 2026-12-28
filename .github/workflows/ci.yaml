@@ -487,6 +487,14 @@ jobs:
           mkdir -p "$HOME/.local/share"
           cp -R "$GITHUB_WORKSPACE" "$HOME/.local/share/chezmoi"
 
+      - name: Stage the Berth fixture in the disposable source
+        if: runner.os == 'macOS'
+        run: |
+          export BERTH_ARTIFACT="$GITHUB_WORKSPACE/tests/fixtures/berth/artifact"
+          cd "$HOME/.local/share/chezmoi"
+          tests/fixtures/berth/post-checkout
+          echo "BERTH_ARTIFACT=$BERTH_ARTIFACT" >> "$GITHUB_ENV"
+
       - name: Install and apply
         # Invoked directly, not via `bash <path>`: install.sh locates its own
         # source directory with `command -v -- "$0"`, which only resolves an
@@ -498,10 +506,19 @@ jobs:
         # bash receives the path bare, splitting it on any space in $HOME.
         run: '"$HOME/.local/share/chezmoi/install.sh"'
 
+      - name: Verify Berth installation
+        if: runner.os == 'macOS'
+        run: bash tests/fixtures/berth/verify.sh
+
       - name: Apply a second time (idempotence)
         run: |
           export PATH="$HOME/.local/bin:$PATH"
+          unset BERTH_ARTIFACT
           chezmoi apply
+
+      - name: Verify retained Berth installation
+        if: runner.os == 'macOS'
+        run: bash tests/fixtures/berth/verify.sh
 
       - name: Verify no drift
         run: |
@@ -554,4 +571,18 @@ jobs:
           # anyway so the job keeps its clean-slate semantics if a runner image
           # ever ships one, rather than failing the dirty-tree check.
           DOTFILES_FORCE_RESET: "1"
-        run: bash scripts/install_dotfiles.sh
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export BERTH_ARTIFACT="$GITHUB_WORKSPACE/tests/fixtures/berth/artifact"
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath
+            export GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE/tests/fixtures/berth"
+          fi
+          bash scripts/install_dotfiles.sh
+
+      - name: Verify Berth before and after offline reapply
+        if: runner.os == 'macOS'
+        run: |
+          bash tests/fixtures/berth/verify.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          chezmoi apply
+          bash tests/fixtures/berth/verify.sh
