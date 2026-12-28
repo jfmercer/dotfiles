@@ -3,7 +3,9 @@ These are my dotfiles, managed by [chezmoi](https://github.com/twpayne/chezmoi).
 
 ## Getting started
 
-You can use the [convenience script](./scripts/install_dotfiles.sh) to install the dotfiles on any machine with a single command. Simply run one of the following commands in your terminal:
+On a personal Mac, first [verify the private Berth release](#install-or-roll-back-berth) and export `BERTH_ARTIFACT` with the absolute path to the verified binary. This release supports Apple Silicon only.
+
+Run either command to install the dotfiles with the [convenience script](./scripts/install_dotfiles.sh).
 
 `wget`
 ```bash
@@ -45,8 +47,8 @@ If that residual trust is not acceptable, clone the repo over SSH and run `./ins
 
 ## Docker Sandboxes and Berth
 
-Install Docker Sandboxes manually when you want to use it. A full
-`chezmoi apply` can prepare Berth without Docker, Berth or 1Password.
+Install Docker Sandboxes manually when you want to use it. For the first personal Mac apply,
+[prepare the private Berth artifact](#install-or-roll-back-berth). Docker and 1Password are optional during installation.
 On macOS, only a Boolean `work: false` in the generated chezmoi config
 qualifies. Noninteractive initialization defaults to false. Linux skips
 these steps entirely.
@@ -101,15 +103,32 @@ and 0600 for files if apply reports permission errors.
 
 ### Install or roll back Berth
 
-Until the first release, `scripts/berth-pin.json` contains `{}`. Personal Macs can provision policy offline in this state. A failed download or SHA-256 check stops apply before policy publication. Work and unclassified Macs revoke independently of the pin.
+The first stable pin in `scripts/berth-pin.json` targets a personal Apple Silicon MacBook Air. Berth v0.1.0 is private and has no Intel asset. The installer's public download URL cannot fetch it. For an approved rollout, save the previous verified executable, receipt and compatible policy first. Download both files with an authenticated GitHub CLI.
 
-Use `bin/bump-deps --only berth --apply` for the latest stable release or `bin/bump-deps --berth-tag TAG --apply` for a specific release candidate. The latter also permits deliberate downgrades. Review the recorded SHA-256 digests against the build record before applying. The release tag must match the executable version. Upload raw `berth-TAG-darwin-arm64` or `berth-TAG-darwin-amd64` assets for each supported Mac architecture. After the first pin, the weekly job checks stable updates. If GitHub cannot return the release metadata, it reports Berth as unverifiable.
+```sh
+dir=$(mktemp -d) &&
+  gh release download v0.1.0 --repo jfmercer/berth --dir "$dir"
+```
 
-Keep private candidates in a disposable checkout. The GitHub CLI needs read access for pin updates. Ordinary installs and CI expect public assets. To install an already downloaded artifact offline, set `BERTH_ARTIFACT` to its absolute path for `chezmoi apply`. The same digest, version and machine schema checks apply. For a local development test, set `version` in the disposable pin to the exact build version and map the architecture under `sha256` to the trusted build digest.
+Follow the [release record](https://github.com/jfmercer/berth/blob/master/docs/v0.1.0.md#distribution-and-rollback) before execution. Check the stable tag target, release and asset IDs, sizes, both trusted digests, signature and build revision. Stop on any mismatch.
+
+For a fresh bootstrap, export `BERTH_ARTIFACT="$dir/berth-v0.1.0-darwin-arm64"` in the shell running the installer. For an existing checkout with the approved pin, run
+
+```sh
+BERTH_ARTIFACT="$dir/berth-v0.1.0-darwin-arm64" chezmoi apply
+```
+
+Check `berth version` for `berth v0.1.0 (machine schema 1)`, then run `berth config validate` and `berth doctor`. A failed download or SHA-256 check stops activation. Work and unclassified Macs revoke independently of the pin.
+
+Keep private candidates in a disposable checkout. For a development build there, set `version` to its exact version and map the architecture under `sha256` to the trusted build digest.
+
+Use `bin/bump-deps --only berth --apply` for the latest stable release or `bin/bump-deps --berth-tag TAG --apply` for a specific release, including candidates and deliberate downgrades. Review the recorded SHA-256 digests against the build record before applying. The release tag must match the executable version. The weekly job reports Berth as unverifiable when its token cannot read the private release.
 
 Installation stages the executable next to `~/.local/bin/berth`, verifies its digest before running `version`, and replaces it atomically. For an already active Mac, the installer checks the version and machine schema before publishing new policy fields. For a fresh activation or a return from work mode, the final hook publishes the kit and active policy before invoking Berth, including for version checks and Zsh completion generation. A failed check or generation restores the prior policy and kit under the policy lock. A retry after revocation issues another fresh ID.
 
-An exact match needs no network or Go. Move an unmanaged or edited binary aside before retrying. The adjacent `.berth.sha256` records the last install. To roll back, restore the earlier reviewed pin **and compatible policy templates** together, then reapply. Keep task data and clones intact. An older binary can skip newer tasks. Never restore a retired activation ID.
+An exact match needs no network or Go. Move an unmanaged or edited binary aside before retrying. The adjacent `.berth.sha256` records the last install.
+
+Before rollback, preserve task data and clones. Stop if the previous build cannot safely recover every unfinished task. Restore the earlier reviewed pin and compatible policy templates together. Returning to `{}` leaves the executable in place, so restore the previous verified binary and its receipt (or prior absence) separately. Reapply, then run `berth config validate` and `berth doctor`. Never restore a retired activation ID.
 
 ### Adopt standalone Berth settings
 
