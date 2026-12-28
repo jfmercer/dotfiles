@@ -174,10 +174,11 @@ jobs:
           RC: ${{ steps.check.outputs.rc }}
         run: |
           if [ "$RC" = "0" ]; then
-            comment="All pins current; closing."
+            comment="All public pins are current. Closing."
           else
-            comment="Nothing here needs a human decision; the routine bumps are in a pull request. Closing."
+            comment="Routine public dependency bumps are in a pull request. Closing."
           fi
+          comment="$comment Private Berth CI checks Berth separately."
           existing=$(gh issue list --state open --label dependencies \
                        --json number --jq '.[0].number' 2>/dev/null || true)
           if [ -n "$existing" ] && [ "$existing" != "null" ]; then
