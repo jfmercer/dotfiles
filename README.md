@@ -103,30 +103,30 @@ and 0600 for files if apply reports permission errors.
 
 ### Install or roll back Berth
 
-The first stable pin in `scripts/berth-pin.json` targets a personal Apple Silicon MacBook Air. Berth v0.1.0 is private and has no Intel asset. The installer's public download URL cannot fetch it. For an approved rollout, save the previous verified executable, receipt and compatible policy first. Before running the bootstrap script, confirm `uname -m` prints `arm64`. Install Xcode Command Line Tools (`xcode-select --install`) and wait for setup to finish. For an authenticated download, install [GitHub CLI](https://cli.github.com/) and Go (for `go version -m`) first. Use an account with read access to private Berth. Run `gh auth login --hostname github.com` if needed, then confirm access with `gh repo view jfmercer/berth`.
+The release candidate pinned in `scripts/berth-pin.json` targets personal Apple Silicon Macs. Berth v0.2.0-rc1 is private and has no Intel asset. The installer's public download URL cannot fetch it. For an approved rollout, save the previous verified executable, receipt and compatible policy first. Before running the bootstrap script, confirm `uname -m` prints `arm64`. Install Xcode Command Line Tools (`xcode-select --install`) and wait for setup to finish. For an authenticated download, install [GitHub CLI](https://cli.github.com/) and Go (for `go version -m`) first. Use an account with read access to private Berth. Run `gh auth login --hostname github.com` if needed, then confirm access with `gh repo view jfmercer/berth`.
 
 ```sh
 dir=$(mktemp -d) &&
-  gh release download v0.1.0 --repo jfmercer/berth --dir "$dir"
+  gh release download v0.2.0-rc1 --repo jfmercer/berth --dir "$dir"
 ```
 
-Follow the [release record](https://github.com/jfmercer/berth/blob/69e02282c0e658b6ab8299af451e8a74a38228dc/docs/v0.1.0.md#distribution-and-rollback) before execution. Check the stable tag target, release and asset IDs, sizes, both trusted digests, signature and build revision. Stop on any mismatch.
+Before execution, check the [release](https://github.com/jfmercer/berth/releases/tag/v0.2.0-rc1) and its asset digests against the trusted build record. Verify the signature with `codesign --verify` and confirm `go version -m` reports revision `79ac9ce9726eac293a5177dc56681f329766df1d` and `vcs.modified=false`. Stop on any mismatch.
 
 Alternatively, verify the download on a trusted Mac with access, then transfer the verified binary privately. Set `dir` to its absolute containing directory on the new Mac. Both routes require this local check against the reviewed pin. Stop if it fails.
 
 ```sh
-file="$dir/berth-v0.1.0-darwin-arm64"
-printf '%s  %s\n' c4b23850de2622ebd673967c2a65070dceb37cf1cc65b225e533a02803de5437 "$file" |
+file="$dir/berth-v0.2.0-rc1-darwin-arm64"
+printf '%s  %s\n' 9a92fc8fbd666fa4fe8248278818fa93cbfee8f02acfa8ae1c82fd897bd0a862 "$file" |
   shasum -a 256 -c - && export BERTH_ARTIFACT="$file"
 ```
 
 Run the [bootstrap](#getting-started) in that same shell, selecting personal use. Only Berth installation is offline. Bootstrap still needs network access for other dependencies. For an existing checkout with the approved pin, run
 
 ```sh
-BERTH_ARTIFACT="$dir/berth-v0.1.0-darwin-arm64" chezmoi apply
+BERTH_ARTIFACT="$dir/berth-v0.2.0-rc1-darwin-arm64" chezmoi apply
 ```
 
-Check `berth version` for `berth v0.1.0 (machine schema 1)`, then run `berth config validate` and `berth doctor`. A failed download or SHA-256 check stops activation. Work and unclassified Macs revoke independently of the pin.
+Check `berth version` for `berth v0.2.0-rc1 (machine schema 1)`, then run `berth config validate` and `berth doctor`. A failed download or SHA-256 check stops activation. Work and unclassified Macs revoke independently of the pin.
 
 Keep private candidates in a disposable checkout. For a development build there, set `version` to its exact version and map the architecture under `sha256` to the trusted build digest.
 
