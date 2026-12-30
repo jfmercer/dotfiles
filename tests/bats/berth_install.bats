@@ -58,22 +58,41 @@ install_berth() {
 }
 
 @test "release download selects the pinned Darwin architecture and allows a verified downgrade" {
-    make_stub curl <<'STUB'
+    make_stub gh <<'STUB'
 echo "$*" >> "$STUB_LOG"
 cat "$ASSET" > "${!#}"
 STUB
     export ASSET="$BERTH_ARTIFACT"
     unset BERTH_ARTIFACT
     install_berth
-    grep -F 'https://github.com/jfmercer/berth/releases/download/v1.0.0/berth-v1.0.0-darwin-arm64' "$STUB_LOG"
+    grep -F 'release download v1.0.0 --repo github.com/jfmercer/berth --pattern berth-v1.0.0-darwin-arm64 --output ' "$STUB_LOG"
     cp "$binary" "$home/previous"
     export BERTH_ARTIFACT="$ASSET"
     artifact v2.0.0
+    unset BERTH_ARTIFACT
     install_berth
+    grep -F 'release download v2.0.0' "$STUB_LOG"
     cmp "$ASSET" "$binary"
+    export BERTH_ARTIFACT="$ASSET"
     artifact v1.0.0
     install_berth
     cmp "$home/previous" "$binary"
+}
+
+@test "failed GitHub access preserves the installed binary and receipt" {
+    install_berth
+    cp "$binary" "$home/previous"
+    cp "${binary%/*}/.berth.sha256" "$home/receipt"
+    artifact v2.0.0
+    unset BERTH_ARTIFACT
+    make_stub gh <<'STUB'
+exit 4
+STUB
+    run install_berth
+    assert_failure
+    assert_output_contains 'gh auth status'
+    cmp "$home/previous" "$binary"
+    cmp "$home/receipt" "${binary%/*}/.berth.sha256"
 }
 
 @test "a standalone or edited binary requires explicit relocation before installation" {

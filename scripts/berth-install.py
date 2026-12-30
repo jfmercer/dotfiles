@@ -12,6 +12,23 @@ import sys
 import tempfile
 
 
+def download(version, arch, candidate, run):
+    # Noninteractive chezmoi sessions may lack Homebrew on PATH.
+    search = os.pathsep.join((os.environ.get("PATH", os.defpath), "/opt/homebrew/bin", "/usr/local/bin"))
+    gh = shutil.which("gh", path=search)
+    if not gh:
+        raise ValueError("Install GitHub CLI (gh) or set BERTH_ARTIFACT to a local release binary")
+    asset = f"berth-{version}-darwin-{arch}"
+    try:
+        run([gh, "release", "download", version, "--repo", "github.com/jfmercer/berth",
+             "--pattern", asset, "--output", candidate])
+    except subprocess.CalledProcessError as error:
+        raise ValueError(
+            f"Could not download {asset}. Check 'gh auth status' and access to jfmercer/berth, "
+            "or set BERTH_ARTIFACT to a local release binary"
+        ) from error
+
+
 @contextmanager
 def prepare(home, arch, run=subprocess.check_output):
     pin = json.loads(Path(__file__).with_name("berth-pin.json").read_text())
@@ -40,12 +57,7 @@ def prepare(home, arch, run=subprocess.check_output):
         if "BERTH_ARTIFACT" in os.environ:
             shutil.copyfile(os.environ["BERTH_ARTIFACT"], candidate)
         else:
-            url = (f"https://github.com/jfmercer/berth/releases/download/{version}/"
-                   f"berth-{version}-darwin-{arch}")
-            run([
-                "curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--connect-timeout", "15",
-                url, "--output", candidate,
-            ])
+            download(version, arch, candidate, run)
         if hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
             raise ValueError("SHA-256 mismatch")
         candidate.chmod(0o755)
