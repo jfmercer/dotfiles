@@ -25,7 +25,7 @@ setup() {
             cat "$hook"
         } > "$hooks/${hook##*/}"
     done
-    make_stub curl <<'STUB'
+    make_stub gh <<'STUB'
 cat "$ASSET" > "${!#}"
 STUB
     # Instrument PATH lookups, staged downloads and the installed binary alike.
@@ -128,7 +128,7 @@ prepare_reactivation() {
     apply_profile true
     assert_retired
     # Leave the download accessible but make recursive removal refuse its parent.
-    make_stub curl <<'STUB'
+    make_stub gh <<'STUB'
 stage=$(dirname "${!#}")
 [[ "$stage" == "$HOME/.local/bin/"?* ]] || exit 1
 cat "$ASSET" > "${!#}"
