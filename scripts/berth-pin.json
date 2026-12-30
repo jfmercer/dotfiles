@@ -1,6 +1,6 @@
 {
   "sha256": {
-    "arm64": "9a92fc8fbd666fa4fe8248278818fa93cbfee8f02acfa8ae1c82fd897bd0a862"
+    "arm64": "260931c78de6ed922f29493353f6310cc5ea6f52ca8d46aa73dce2f715e39c83"
   },
-  "version": "v0.2.0-rc1"
+  "version": "v0.2.0-rc2"
 }
